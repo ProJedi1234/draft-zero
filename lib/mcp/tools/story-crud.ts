@@ -90,7 +90,7 @@ const metaFields = {
     .string()
     .optional()
     .describe(
-      "The narrator prompt: how this story is written, such as voice, pacing and prose style. Rules about writing go here, not in authorsNote. It replaces the whole prompt, so start from story_map's systemPrompt.text and send it back with your change. The rules for reading the context and taking turns are always sent after it. Pass an empty string to go back to following the app default."
+      "The narrator prompt: how this story is written, such as voice, pacing and prose style. Rules about writing go here, not in authorsNote. It replaces the whole prompt, so when changing an existing story, start from story_map's systemPrompt.text and send it back with your change. The rules for reading the context and taking turns are always sent after it. Pass an empty string to go back to following the app default."
     ),
 }
 
