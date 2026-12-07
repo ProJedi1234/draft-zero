@@ -78,7 +78,7 @@ export function PromptSection({ story }: { story: Story }) {
           ref={authorsNoteRef}
           defaultValue={story.authorsNote}
           className="min-h-16"
-          placeholder="Steer tone and style…"
+          placeholder="What should come up in the story next…"
           onChange={(event) => {
             authorsNoteField.markWritten(event.target.value)
             authorsNoteSave.schedule(event.target.value)

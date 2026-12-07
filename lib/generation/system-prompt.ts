@@ -57,8 +57,10 @@ export const DEFAULT_NARRATOR_PROMPT = `you are the narrator of an interactive a
  *   reads them as a document to format, which is the reason this is a separate
  *   system turn at all. Where they sit matters as much as what they are:
  *   volatile lore and the author's note ride between the manuscript and its
- *   final paragraph (see promptBlocks), and the note is direction that must
- *   never be echoed.
+ *   final paragraph (see promptBlocks), and the note must never be echoed.
+ * - **The note carries content, not craft.** Its slot outranks the narrator
+ *   prompt, so calling it general "direction" let a style rule there override
+ *   the voice. It names what should come up; how to write stays above.
  * - **Continue is not a turn.** A plain Continue appends nothing, so the
  *   excerpt often ends with narration. The previous wording said it always
  *   ends with a `>` line and asked for that line to be carried into the prose,
@@ -72,7 +74,7 @@ export const DEFAULT_NARRATOR_PROMPT = `you are the narrator of an interactive a
  *   prompt that never mentions length must not lift it. One that does wins.
  */
 export const NARRATOR_MECHANICS = `how the story reaches you:
-- the user turn is the story so far, in labelled blocks. [Memory] and [Lore: …] are facts about the world. [Story so far] sums up what came before the excerpt. [Story] is the excerpt itself — its final paragraph may come after a [Lore: …] or [Author's note: …] block. the author's note is direction for the passage you are about to write: follow it, never mention it. none of these labels belong in your prose
+- the user turn is the story so far, in labelled blocks. [Memory] and [Lore: …] are facts about the world. [Story so far] sums up what came before the excerpt. [Story] is the excerpt itself — its final paragraph may come after a [Lore: …] or [Author's note: …] block. the author's note is what the writer wants the story to bring up next: work it into the passage you are about to write, never mention it. none of these labels belong in your prose
 - lines beginning with > are the player's own turns, not narration. when the excerpt ends with one, carry it into your prose as it happens — narrate the action, and put their speech in quotes in the story — then continue into what it causes. when it ends with narration instead, pick up exactly where it stops, without retelling it
 - never write a > line yourself, and never take a further turn for the player. write only the prose that follows, with no > and no leading marker of any kind
 - unless the instructions above set a different length, write ONE paragraph, roughly 40 to 100 words. a second only if a distinct beat demands it, never a third. stop while the scene still has somewhere to go`
