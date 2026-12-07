@@ -16,6 +16,7 @@ import {
   structured,
   type RegisterTool,
 } from "@/lib/mcp/helpers"
+import { DEFAULT_NARRATOR_PROMPT } from "@/lib/generation/system-prompt"
 import { storyFeatures } from "@/lib/services/world.schema"
 
 const inputSchema = z.object({
@@ -33,7 +34,25 @@ const outputSchema = z.object({
       "Summary of the prose that has scrolled OUT of the context window — the head of the story the model can no longer see. Empty while the whole story still fits, which is the normal state for a short one. `read` gives you the live tail; the two together are the whole story."
     ),
   memory: z.string().describe("Always-on facts prepended to every generation."),
-  authorsNote: z.string().describe("Steering note injected near the tail."),
+  authorsNote: z
+    .string()
+    .describe(
+      "What the story should bring up soon. Sent just before the newest paragraph, where it outranks the narrator prompt, so it holds story content only, never rules about how to write."
+    ),
+  systemPrompt: z
+    .object({
+      text: z
+        .string()
+        .describe(
+          "The narrator prompt in force: the story's own, or the app default."
+        ),
+      isDefault: z
+        .boolean()
+        .describe("True when the story has no prompt of its own."),
+    })
+    .describe(
+      "How the story is written. To change the writing, edit this text and pass it to update_story as systemPrompt."
+    ),
   lore: z
     .array(
       z.object({
@@ -87,7 +106,7 @@ export const registerStoryMap: RegisterTool = (server) => {
     {
       title: "Story map",
       description:
-        "Everything about one story except its prose: recap, memory, author's note, lorebook index, features, position bounds, counts, and the profile and model it generates with. A few hundred tokens. Read this before any other story tool.",
+        "Everything about one story except its prose: recap, memory, author's note, narrator prompt, lorebook index, features, position bounds, counts, and the profile and model it generates with. A few hundred tokens. Read this before any other story tool.",
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -123,6 +142,10 @@ export const registerStoryMap: RegisterTool = (server) => {
             recap: story.summary,
             memory: story.memory,
             authorsNote: story.authorsNote,
+            systemPrompt:
+              story.systemPrompt === null || story.systemPrompt.trim() === ""
+                ? { text: DEFAULT_NARRATOR_PROMPT, isDefault: true }
+                : { text: story.systemPrompt, isDefault: false },
             lore: lore.map((entry) => ({
               id: entry.id,
               name: entry.name,
