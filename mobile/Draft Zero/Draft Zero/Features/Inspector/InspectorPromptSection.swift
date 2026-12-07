@@ -23,7 +23,7 @@ struct InspectorPromptSection: View {
             )
             InspectorProseSection(
                 title: "Author’s Note",
-                placeholder: "Steer tone and style…",
+                placeholder: "What should come up in the story next…",
                 footer: "Sent just before the most recent words.",
                 lines: 2...10,
                 field: model.authorsNote,

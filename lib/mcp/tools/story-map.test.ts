@@ -18,6 +18,7 @@ type FakeStory = {
   summary: string
   memory: string
   authorsNote: string
+  systemPrompt: string | null
   entries: unknown[]
   entriesBefore?: number
   images: unknown[]
@@ -56,6 +57,8 @@ const getManuscriptBoundsMock = mock(async (_storyId: string) => ({
 installQueryMocks()
 
 const { registerStoryMap } = await import("@/lib/mcp/tools/story-map")
+const { DEFAULT_NARRATOR_PROMPT } =
+  await import("@/lib/generation/system-prompt")
 
 /* -------------------------------------------------------------------------- */
 /* Harness — a fake McpServer that just records the registered handler       */
@@ -91,6 +94,7 @@ function fakeStory(overrides: Partial<FakeStory> = {}): FakeStory {
     summary: "Recap so far.",
     memory: "Always remember this.",
     authorsNote: "Steer toward danger.",
+    systemPrompt: null,
     entries: [{}, {}, {}],
     entriesBefore: 4,
     images: [{}, {}],
@@ -217,6 +221,30 @@ describe("story_map", () => {
       unknown
     >
     expect(generation.profile).toBe("Fast GLM")
+  })
+
+  // Without the prompt in force, an agent could only replace it blind, so it
+  // put writing rules in the author's note, where they outrank the narrator.
+  test("returns the narrator prompt in force, falling back to the default", async () => {
+    const handler = registeredHandler()
+
+    for (const systemPrompt of [null, "   "]) {
+      getStoryMock.mockImplementation(async () => fakeStory({ systemPrompt }))
+      const result = await handler({ storyId: "s1" })
+      expect(result.structuredContent?.systemPrompt).toEqual({
+        text: DEFAULT_NARRATOR_PROMPT,
+        isDefault: true,
+      })
+    }
+
+    getStoryMock.mockImplementation(async () =>
+      fakeStory({ systemPrompt: "Write like a noir detective." })
+    )
+    const result = await handler({ storyId: "s1" })
+    expect(result.structuredContent?.systemPrompt).toEqual({
+      text: "Write like a noir detective.",
+      isDefault: false,
+    })
   })
 
   test("an empty story reports -1 position bounds", async () => {

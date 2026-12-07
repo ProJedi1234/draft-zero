@@ -84,13 +84,13 @@ const metaFields = {
     .string()
     .optional()
     .describe(
-      "Steering note injected near the tail. Pass an empty string to clear."
+      "What the story should bring up soon: a plot thread to pick up, a character's current aim, an event on its way, a detail that should resurface. It sits just before the newest paragraph and the narrator is told to follow it, so it outranks the narrator prompt. Never put rules about how to write here, such as pacing, prose style, length or what every paragraph must do; those belong in systemPrompt. Pass an empty string to clear."
     ),
   systemPrompt: z
     .string()
     .optional()
     .describe(
-      "Overrides the app's default narrator prompt for this story. The rules for reading the context and taking turns are always sent after it. Pass an empty string to go back to following the default."
+      "The narrator prompt: how this story is written, such as voice, pacing and prose style. Rules about writing go here, not in authorsNote. It replaces the whole prompt, so when changing an existing story, start from story_map's systemPrompt.text and send it back with your change. The rules for reading the context and taking turns are always sent after it. Pass an empty string to go back to following the app default."
     ),
 }
 
