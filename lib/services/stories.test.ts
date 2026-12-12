@@ -277,13 +277,14 @@ describe("updateStoryMeta", () => {
 
 describe("updateStoryTint", () => {
   test("wraps the hue, clamps the strength and sets the flag", async () => {
+    db.next([row()])
     db.next([row({ tintHue: 40 })])
     const result = await stories.updateStoryTint(
       { id: STORY, patch: { hue: 400.4, strength: 3, auto: false } },
       CTX
     )
     expect(result.ok).toBe(true)
-    expect(db.argsOf(0, "set")?.[0]).toMatchObject({
+    expect(db.argsOf(1, "set")?.[0]).toMatchObject({
       tintHue: 40,
       tintStrength: 1,
       tintAuto: false,
@@ -295,8 +296,9 @@ describe("updateStoryTint", () => {
     for (const hue of [null, Number.NaN]) {
       db.reset()
       db.next([row()])
+      db.next([row()])
       await stories.updateStoryTint({ id: STORY, patch: { hue } }, CTX)
-      const set = db.argsOf(0, "set")?.[0] as Record<string, unknown>
+      const set = db.argsOf(1, "set")?.[0] as Record<string, unknown>
       expect(set.tintHue).toBeNull()
       expect(Object.keys(set).sort()).toEqual(["tintHue", "updatedAt"])
     }
@@ -328,13 +330,14 @@ describe("updateStoryTint", () => {
 
 describe("setStoryTintAuto", () => {
   test("writes only the flag and the version", async () => {
+    db.next([row()])
     db.next([row({ tintAuto: false })])
     const result = await stories.setStoryTintAuto(
       { id: STORY, auto: false },
       CTX
     )
     expect(result.ok && result.data.record.tintAuto).toBe(false)
-    const set = db.argsOf(0, "set")?.[0] as Record<string, unknown>
+    const set = db.argsOf(1, "set")?.[0] as Record<string, unknown>
     expect(Object.keys(set).sort()).toEqual(["tintAuto", "updatedAt"])
     expect(bus.events).toEqual(upsertEvents(STORY, STORY))
   })
@@ -912,6 +915,8 @@ test.each([
     db.next([
       row({ featuresJson: current && JSON.stringify({ engine: current }) }),
     ])
+    const disabling = current?.enabled && !expected.enabled
+    if (disabling) db.next([])
     db.next([row({ featuresJson: JSON.stringify(features) })])
 
     const result = await stories.updateStoryMeta(
@@ -920,9 +925,15 @@ test.each([
     )
 
     expect(result.ok && result.data.record.features).toEqual(features)
-    const set = db.argsOf(1, "set")?.[0]
-    expect(set).toEqual({
-      featuresJson: JSON.stringify(features),
+    const set = db.argsOf(disabling ? 2 : 1, "set")?.[0] as {
+      featuresJson: string
+    }
+    expect(JSON.parse(set.featuresJson)).toEqual(
+      disabling
+        ? { ...features, internalTintEpoch: expect.any(String) }
+        : features
+    )
+    expect(set).toMatchObject({
       updatedAt: expect.anything(),
     })
   }

@@ -36,6 +36,8 @@ if (runtime.readiness().ready) await state.commit(tx, anchor)
 
 Permissions only narrow. A tool's ceiling is what it lists, intersected with its script's list for a script handler. A hook's ceiling is its own list intersected with its target's and the grants. A hook never gains a permission from its target. `narration.direct` lets a `turn.beforeWrite` hook's text join the narrator direction, up to 500 characters each and 2,000 in all.
 
+The effective `world.read` permission exposes the authoritative Living World clock advance as `event.payload.minutesElapsed` on a completed `turn.finish`. A zero-minute advance is valid. A hook should skip elapsed-time calculations when the field is absent. The published world patch and dependent state share one transaction.
+
 ## Builtins
 
 | Name            | Needs                       | Config                      | Does                                                                |

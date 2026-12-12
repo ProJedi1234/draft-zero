@@ -2,6 +2,7 @@
 // and server actions. Every call reads fresh from Postgres (no caching layer).
 
 import { readWorldData } from "@/lib/db/world"
+import { projectAtmospheres } from "@/lib/db/atmosphere"
 import { readCard, readCards, searchCards, type LoreMatch } from "@/lib/db/lore"
 import { foldCards } from "@/lib/lore/fold"
 import { parseStoryFeatures } from "@/lib/world/features"
@@ -127,8 +128,9 @@ export async function listStories(
     .orderBy(desc(stories.updatedAt))
     .limit(limit + 1)
     .offset(offset)
+  const projected = await projectAtmospheres(db, storyRows.slice(0, limit))
   return {
-    stories: storyRows.slice(0, limit).map((row) => toStorySummary(row)),
+    stories: projected.map((row) => toStorySummary(row)),
     hasMore: storyRows.length > limit,
   }
 }
@@ -167,7 +169,13 @@ export async function listStoriesWithCounts(): Promise<StorySummary[]> {
     )
     .groupBy(stories.id)
     .orderBy(desc(stories.updatedAt))
-  return rows.map((row) => toStorySummary(row.story, Number(row.wordCount)))
+  const projected = await projectAtmospheres(
+    db,
+    rows.map((row) => row.story)
+  )
+  return projected.map((story, index) =>
+    toStorySummary(story, Number(rows[index]!.wordCount))
+  )
 }
 
 /** Either handle — the snapshot route reads both story queries in one txn. */
@@ -190,9 +198,15 @@ export interface StoryRecordRow {
  * over the handful of stories that actually changed.
  */
 export async function listStoryRecords(
-  options: { storyId?: string; since?: string; tx?: Handle } = {}
+  options: { storyId?: string; since?: string; tx?: DrizzleTx } = {}
 ): Promise<StoryRecordRow[]> {
-  const db = options.tx ?? (await getDb())
+  if (!options.tx) {
+    const db = await getDb()
+    return db.transaction((tx) => listStoryRecords({ ...options, tx }), {
+      isolationLevel: "repeatable read",
+    })
+  }
+  const db = options.tx
   const where = options.storyId
     ? eq(stories.id, options.storyId)
     : options.since !== undefined
@@ -212,10 +226,14 @@ export async function listStoryRecords(
     .where(where)
     .groupBy(stories.id)
     .orderBy(desc(stories.updatedAt))
-  return rows.map((row) => ({
-    id: row.story.id,
-    version: row.story.updatedAt,
-    row: toStoryRecord(row.story, Number(row.wordCount)),
+  const projected = await projectAtmospheres(
+    db,
+    rows.map((row) => row.story)
+  )
+  return projected.map((story, index) => ({
+    id: story.id,
+    version: story.updatedAt,
+    row: toStoryRecord(story, Number(rows[index]!.wordCount)),
   }))
 }
 
@@ -308,6 +326,8 @@ export async function listGalleryImages(
       isActive: storyImages.isActive,
       storyId: storyImages.storyId,
       storyTitle: stories.title,
+      featuresJson: stories.featuresJson,
+      tintAuto: stories.tintAuto,
       tintHue: stories.tintHue,
       tintStrength: stories.tintStrength,
     })
@@ -316,7 +336,19 @@ export async function listGalleryImages(
     .where(isNull(storyImages.deletedAt))
     .orderBy(asc(storyImages.imageIndex))
   const backend = resolveImageBackend()
-  const images = toGalleryImages(rows)
+  const byStory = new Map(
+    rows.map((row) => [row.storyId, { ...row, id: row.storyId }])
+  )
+  const projected = await projectAtmospheres(db, [...byStory.values()])
+  const tintByStory = new Map(projected.map((row) => [row.id, row]))
+  const images = toGalleryImages(
+    rows.map((row) => {
+      const tint = tintByStory.get(row.storyId)
+      return tint
+        ? { ...row, tintHue: tint.tintHue, tintStrength: tint.tintStrength }
+        : row
+    })
+  )
   if (options.limit === undefined) {
     return markMissingImages(images, await findMissingBlobs(backend, rows))
   }
@@ -732,6 +764,7 @@ export async function getStory(
     recap,
     costRows,
     imageCostRows,
+    [projectedStory],
   ] = await Promise.all([
     opts.full
       ? readFullManuscript(db, id)
@@ -792,6 +825,7 @@ export async function getStory(
           ne(generationCalls.status, "streaming")
         )
       ),
+    projectAtmospheres(db, [storyRow]),
   ])
 
   const costs = new Map<string, EntryCost>()
@@ -853,7 +887,7 @@ export async function getStory(
   }
 
   const story = toStory(
-    storyRow,
+    projectedStory!,
     profileRow ?? null,
     manuscript.rows,
     manuscript.slots,
