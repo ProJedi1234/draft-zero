@@ -127,7 +127,8 @@ export function openModuleRuntime(
   let finishing: Promise<void> | undefined
   let started = requiredFor("turn.start").length === 0
   let afterWritePending = false
-  let pendingSubscribers = 0
+  // Required delivery and its effects settle together at the outer invocation.
+  const pendingDeliveries = new Set<EngineStateTransaction>()
   let hookRuns = 0
   let events = 0
 
@@ -159,10 +160,8 @@ export function openModuleRuntime(
   function checkRequired() {
     if (requiredFailures.length)
       throw new RequiredOperationError(requiredFailures[0])
-    if (pendingSubscribers)
-      throw new RequiredOperationError(
-        "A required event subscriber is still running."
-      )
+    if (pendingDeliveries.size)
+      throw new RequiredOperationError("A required event was not delivered.")
   }
 
   /** Why this tool may not run now, or null. Reads only through an authorized view. */
@@ -217,12 +216,13 @@ export function openModuleRuntime(
     }
     const outbox: Emitted[] = []
     const emit = (topic: string, payload: unknown) => {
+      call.signal.throwIfAborted()
       if (!call.permissions.has("events.emit"))
         throw new BuiltinRefusal("This call may not emit events.")
+      const required = subscribers(call.moduleId, topic).find(
+        (hook) => hook.hook.required
+      )
       const refuse = (message: string): never => {
-        const required = subscribers(call.moduleId, topic).find(
-          (hook) => hook.hook.required
-        )
         if (required)
           throw new RequiredOperationError(requiredFailed(required, message))
         throw new BuiltinRefusal(message)
@@ -237,6 +237,7 @@ export function openModuleRuntime(
         new TextEncoder().encode(json).length > limits.maxEventPayloadBytes
       )
         refuse("The event payload is too large.")
+      if (required) pendingDeliveries.add(tx)
       events++
       outbox.push({ topic, from: call.moduleId, payload: JSON.parse(json) })
     }
@@ -338,7 +339,6 @@ export function openModuleRuntime(
       hookRuns++
       const child = tx.begin()
       const deadline = deadlineSignal(limits.hookTimeoutMs, signal)
-      if (hook.hook.required) pendingSubscribers++
       try {
         await race(
           invoke(
@@ -358,12 +358,12 @@ export function openModuleRuntime(
         deadline.signal.throwIfAborted()
         const committed = child.commit()
         if (!committed.ok) throw new BuiltinRefusal(committed.error)
+        if (pendingDeliveries.delete(child)) pendingDeliveries.add(tx)
       } catch (error) {
         if (error instanceof RequiredOperationError) throw error
         failed(describe(error, deadline.signal))
         signal.throwIfAborted()
       } finally {
-        if (hook.hook.required) pendingSubscribers--
         deadline.dispose()
       }
     }
@@ -426,7 +426,9 @@ export function openModuleRuntime(
         return toolError("The turn has finished.")
       }
       const committed = tx.commit()
-      return committed.ok ? result : toolError(committed.error)
+      if (!committed.ok) return toolError(committed.error)
+      pendingDeliveries.delete(tx)
+      return result
     } catch (error) {
       if (error instanceof BuiltinRefusal) return toolError(error.message)
       throw error
@@ -495,6 +497,7 @@ export function openModuleRuntime(
           const committed = tx.commit()
           if (!committed.ok) throw new BuiltinRefusal(committed.error)
         }
+        pendingDeliveries.delete(tx)
         if (hook.directs && result.trim())
           directions.push(limitText(result.trim(), limits.maxHookDirection))
       } catch (error) {
@@ -601,13 +604,10 @@ export function openModuleRuntime(
           ready: false,
           reason: "Required turn.start hooks did not run.",
         }
-      if (pendingSubscribers > 0)
-        return {
-          ready: false,
-          reason: "A required event subscriber is still running.",
-        }
       if (requiredFailures.length > 0)
         return { ready: false, reason: requiredFailures[0] }
+      if (pendingDeliveries.size)
+        return { ready: false, reason: "A required event was not delivered." }
       return { ready: true }
     },
     diagnostics: () => [...diagnostics],

@@ -1219,6 +1219,64 @@ test("an optional beforeWrite emitter cannot bypass a timed-out required subscri
   }
 })
 
+test("a slow optional subscriber cannot hide a later required delivery", async () => {
+  const [shop, receiver] = emitter(true)
+  const slow = mod("ahead", {
+    tools: [
+      {
+        name: "wait",
+        description: "Wait.",
+        stages: ["input"],
+        parameters: EMPTY,
+        handler: { kind: "builtin", name: "test.wait" },
+      },
+    ],
+    hooks: [
+      {
+        id: "wait",
+        event: "module.event",
+        topic: "shop.bought",
+        target: { kind: "tool", tool: "wait" },
+      },
+    ],
+  })
+  const gate = Promise.withResolvers<void>()
+  const registry = new Map(DEFAULT_BUILTINS).set("test.wait", {
+    name: "test.wait",
+    description: "Hold delivery.",
+    permissions: [],
+    config: z.undefined(),
+    async execute() {
+      await gate.promise
+      return "late"
+    },
+  })
+  const { runtime, state } = setup([shop, slow, receiver], {
+    registry,
+    skillLimits: { timeoutMs: 10 },
+    limits: { hookTimeoutMs: 500 },
+  })
+  await call(runtime, "skill_load", { skill: "shop" })
+  try {
+    expect(
+      JSON.parse(await call(runtime, "shop__buy", { price: 3 }))
+    ).toHaveProperty("error")
+    let writes = 0
+    await expect(
+      runtime.write(async () => {
+        writes++
+        return "prose"
+      })()
+    ).rejects.toBeInstanceOf(RequiredOperationError)
+    expect(writes).toBe(0)
+    await runtime.finish({ status: "failed" })
+    expect(runtime.readiness().ready).toBe(false)
+  } finally {
+    gate.resolve()
+  }
+  expect(story(state)).toEqual([])
+})
+
 test("a required subscription blocks publication when its event exceeds a limit", async () => {
   for (const limits of [
     { maxEvents: 0 },
