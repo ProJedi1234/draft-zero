@@ -5,28 +5,20 @@ import { and, desc, eq, isNull } from "drizzle-orm"
 import type { DrizzleDb, DrizzleTx } from "@/lib/db/client"
 import { readLiveLoreEntities } from "@/lib/db/lore"
 import { engineStateEffects, stories, storyEntries } from "@/lib/db/schema"
-import { fail, ok, parseInput } from "@/lib/services/result"
-import {
-  copyStateValue,
-  decodeOps,
-  encodeOps,
-  identifier,
-  stateOps,
-  type OwnedStateOp,
-  type StateAddress,
-  type StateField,
-  type StateValue,
-} from "./ops"
+import { decodeOps, type StateField } from "./ops"
+import { createStateOverlay, hasEntity, stateDeclarations } from "./overlay"
 import { readLiveEffects } from "./storage"
 
 export type { StateAddress, StateField, StateOp, StateValue } from "./ops"
+export type {
+  EngineStateTransaction,
+  EngineStateView,
+  StateCell,
+} from "./overlay"
 
 export class EngineStateConflict extends Error {}
 
-const fieldKey = (
-  { scope, key }: Pick<StateAddress, "scope" | "key">,
-  moduleId: string
-) => JSON.stringify([scope, scope === "module" ? moduleId : null, key])
+export type EngineStateRun = Awaited<ReturnType<typeof openEngineStateRun>>
 
 async function liveTail(tx: DrizzleTx, storyId: string) {
   const [tail] = await tx
@@ -47,15 +39,6 @@ async function liveTail(tx: DrizzleTx, storyId: string) {
   return tail
 }
 
-function hasEntity(op: OwnedStateOp, entities: ReadonlyMap<string, string>) {
-  const { address } = op.op
-  return (
-    address.scope !== "entity" ||
-    (op.entityIncarnation !== undefined &&
-      entities.get(address.entityId) === op.entityIncarnation)
-  )
-}
-
 export async function openEngineStateRun(
   db: DrizzleDb,
   {
@@ -70,14 +53,8 @@ export async function openEngineStateRun(
     fields: readonly StateField[]
   }
 ) {
-  const declarations = new Map<string, StateField>()
-  for (const field of fields) {
-    identifier.parse(field.moduleId)
-    identifier.parse(field.key)
-    const key = fieldKey(field, field.moduleId)
-    if (declarations.has(key)) throw new Error("Duplicate engine state field.")
-    declarations.set(key, { ...field })
-  }
+  // Throws on a bad or duplicate field before any read.
+  stateDeclarations(fields)
 
   const { prefix, entities, retryPosition } = await db.transaction(
     async (tx) => {
@@ -98,84 +75,18 @@ export async function openEngineStateRun(
   )
 
   const base = prefix.flatMap((row) => decodeOps(row.opsJson))
-  let pending: OwnedStateOp[] = []
-  let sealed = false
-
-  const ownerOf = (address: StateAddress, moduleId: string) =>
-    declarations.get(fieldKey(address, moduleId))
+  const overlay = createStateOverlay({ fields, base, entities })
 
   return {
-    forModule(moduleId: string) {
-      return {
-        read() {
-          const cells = new Map<
-            string,
-            { address: StateAddress; value: StateValue }
-          >()
-          for (const owned of [...base, ...pending]) {
-            const { moduleId: writer, op } = owned
-            const { address } = op
-            if (address.scope === "module" && writer !== moduleId) continue
-            if (ownerOf(address, writer)?.moduleId !== writer) continue
-            if (!hasEntity(owned, entities)) continue
-            const key = JSON.stringify(address)
-            if (op.type === "delete") cells.delete(key)
-            else cells.set(key, { address, value: op.value })
-          }
-          return structuredClone([...cells.values()])
-        },
-
-        stage(input: unknown) {
-          if (sealed) return fail("conflict", "This state run is sealed.")
-          const parsed = parseInput(stateOps, input)
-          if (!parsed.ok) return parsed
-          const next = [...pending]
-          for (const op of parsed.data) {
-            const { address } = op
-            const field = ownerOf(address, moduleId)
-            if (field?.moduleId !== moduleId)
-              return fail(
-                "invalid",
-                "This module does not own the state field."
-              )
-            const entityIncarnation =
-              address.scope === "entity"
-                ? entities.get(address.entityId)
-                : undefined
-            if (address.scope === "entity" && entityIncarnation === undefined)
-              return fail(
-                "invalid",
-                "The state entity is outside the live lore."
-              )
-            let validated = op
-            if (op.type === "set") {
-              const parsed = field.schema.safeParse(op.value)
-              const value = parsed.success
-                ? copyStateValue(parsed.data)
-                : undefined
-              if (value === undefined)
-                return fail(
-                  "invalid",
-                  "The state value does not match its field schema."
-                )
-              validated = { ...op, value }
-            }
-            next.push({ moduleId, op: validated, entityIncarnation })
-          }
-          const json = encodeOps(next)
-          if (json === null)
-            return fail("invalid", "The run exceeds its state budget.")
-          pending = decodeOps(json)
-          return ok(null)
-        },
-      }
-    },
+    forModule: overlay.forModule,
+    begin: overlay.begin,
 
     async commit(
       tx: DrizzleTx,
       anchor: { entryId: string; variantGroupId: string }
     ) {
-      sealed = true
+      overlay.seal()
+      const pending = overlay.pending()
       const [story] = await tx
         .select({ id: stories.id })
         .from(stories)
@@ -232,7 +143,8 @@ export async function openEngineStateRun(
           "Only the newest live passage can be retried."
         )
 
-      if (pending.length > 0) {
+      // Narration can depend on a read-only prerequisite. Validate its snapshot too.
+      if (fields.length > 0) {
         const current = await readLiveEffects(tx, storyId, entry.position)
         if (
           current.length !== prefix.length ||

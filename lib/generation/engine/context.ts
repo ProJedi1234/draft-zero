@@ -29,12 +29,16 @@ const FEEDBACK_OMITTED = JSON.stringify({
  */
 export function engineMessages(
   context: ComposedContext,
-  { maxPromptChars = DEFAULT_ENGINE_LIMITS.maxPromptChars } = {}
+  {
+    maxPromptChars = DEFAULT_ENGINE_LIMITS.maxPromptChars,
+    skillIndex = "",
+  } = {}
 ): AgentMessage[] {
+  const suffix = skillIndex ? "\n\n" + skillIndex : ""
   const quantum = gridStep(maxPromptChars)
   const bounded = boundStory(
     context,
-    maxPromptChars - AGENT_SYSTEM_PROMPT.length,
+    maxPromptChars - AGENT_SYSTEM_PROMPT.length - suffix.length,
     quantum
   )
   const cacheBreaks: number[] = []
@@ -55,7 +59,7 @@ export function engineMessages(
     { role: "system", content: AGENT_SYSTEM_PROMPT },
     {
       role: "user",
-      content: renderPrompt(bounded),
+      content: renderPrompt(bounded) + suffix,
       ...(cacheBreaks.length ? { cacheBreaks } : {}),
     },
   ]

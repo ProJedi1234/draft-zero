@@ -276,6 +276,7 @@ test("OpenRouter assembles parallel call deltas and bills each round", async () 
       completionTokens: 10,
       reasoningTokens: 3,
       cachedPromptTokens: 15,
+      cacheWriteTokens: null,
       costUsd: 0.002,
       upstreamPromptCostUsd: 0.001,
       upstreamCompletionCostUsd: 0.0015,
@@ -533,9 +534,11 @@ test("cache breakpoints mark stable context and the rolling transcript tail", as
   const calls: AgentCall[] = [
     { id: "call-1", name: "find_lore", arguments: '{"query":"keeper"}' },
   ]
-  await round({ messages: withResults(messages, null, calls), tools, signal })
+  const history = withResults(messages, null, calls)
+  await round({ messages: history, tools: [...unsorted].reverse(), signal })
+  await round({ messages: history, tools, signal })
 
-  const [first, second] = await Promise.all(
+  const [first, second, changed] = await Promise.all(
     io.fetch.mock.calls.map(([request]) => (request as Request).json())
   )
   const marked = (text: string) => ({
@@ -561,6 +564,11 @@ test("cache breakpoints mark stable context and the rolling transcript tail", as
     { type: "text", text: tail },
   ])
   expect(second.messages.at(-1).content).toEqual([marked("The town of Ember.")])
+  expect(second.tools).toEqual(first.tools)
+  // Tools are part of the prefix. A revoked tool changes it even when the
+  // messages and their cache breakpoints are identical.
+  expect(changed.tools).toEqual([first.tools[0]])
+  expect(changed.messages).toEqual(second.messages)
   const breakpoints = JSON.stringify(second).match(/cache_control/g) ?? []
   expect(breakpoints.length).toBeLessThanOrEqual(4)
 })
@@ -680,7 +688,7 @@ test("an oversized opening context is refused before any ledger row", async () =
   expect(io.fetch).not.toHaveBeenCalled()
 })
 
-test("each settled round reports cache reads and writes beside its ledger row", async () => {
+test("each settled round sends cache reads and writes to the ledger and turn spend", async () => {
   const io = mockIO()
   io.fetch.mockResolvedValueOnce(
     completion("gen-usage", choice({ content: "Ready." }, "stop"), {
@@ -703,17 +711,16 @@ test("each settled round reports cache reads and writes beside its ledger row", 
       generationId: "gen-usage",
       usage: expect.objectContaining({
         cachedPromptTokens: 15,
+        cacheWriteTokens: 4,
         costUsd: 0.002,
       }),
-      cacheWriteTokens: 4,
     },
   ])
-  // The ledger row keeps its existing shape.
-  expect(Object.keys(io.settle.mock.calls[0][1]).sort()).toEqual([
-    "generationId",
-    "status",
-    "usage",
-  ])
+  expect(io.settle).toHaveBeenCalledWith(callId, {
+    status: "ok",
+    generationId: "gen-usage",
+    usage: spend.calls()[0].usage,
+  })
   expect(spend.summary().agent).toMatchObject({
     requests: 1,
     cacheReadTokens: 15,

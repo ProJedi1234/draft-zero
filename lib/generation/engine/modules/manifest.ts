@@ -6,7 +6,12 @@
 // stays small enough to load on every turn. Isomorphic: no server imports.
 import { z } from "zod"
 
-import { schemaProblem, type ArgumentSchema } from "../skills/schema"
+import {
+  argumentProblem,
+  schemaProblem,
+  valueSchemaProblem,
+  type ArgumentSchema,
+} from "../skills/schema"
 import { isVersionRange, parseVersion } from "./version"
 
 export const MODULE_SCHEMA_VERSION = 1
@@ -21,6 +26,10 @@ export const MODULE_LIMITS = {
   toolParameterBytes: 8 * 1024,
   hooks: 16,
   scripts: 16,
+  stateFields: 16,
+  stateSchemaBytes: 4 * 1024,
+  /** A tool's `config` and a hook's `arguments`, each. */
+  bindingBytes: 2 * 1024,
   /** Resource and skill text together. */
   contentBytes: 256 * 1024,
 } as const
@@ -34,6 +43,7 @@ export const MODULE_PERMISSIONS = [
   "state.read",
   "state.write",
   "narration.direct",
+  "events.emit",
 ] as const
 
 export const HOOK_EVENTS = [
@@ -41,7 +51,11 @@ export const HOOK_EVENTS = [
   "turn.beforeWrite",
   "turn.afterWrite",
   "turn.finish",
+  /** Delivered when another module's tool emits the hook's `topic`. */
+  "module.event",
 ] as const
+
+export const STATE_SCOPES = ["story", "module", "entity"] as const
 
 export const RESOURCE_MEDIA_TYPES = [
   "text/markdown",
@@ -91,6 +105,13 @@ const resourcePath = z
     /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/,
     "A resource path is relative, uses / between parts, and never starts a part with a dot."
   )
+const topic = z
+  .string()
+  .max(48)
+  .regex(
+    /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/,
+    "A topic is lowercase words joined by dots, hyphens, or underscores."
+  )
 const permission = z.enum(MODULE_PERMISSIONS)
 const permissions = z
   .array(permission)
@@ -108,6 +129,34 @@ const skill = z.strictObject({
   name: z.string().trim().min(1).max(60),
   description: z.string().max(500).default(""),
   markdown: z.string().min(1),
+})
+
+/** Plain JSON, stored exactly as validated, within `bytes`. */
+function boundedJson(label: string, bytes: number) {
+  return z
+    .unknown()
+    .refine(isPlainJson, {
+      message: `${label} must be plain JSON, nested at most 32 deep.`,
+      abort: true,
+    })
+    .transform((value) => JSON.parse(JSON.stringify(value)) as unknown)
+    .refine((value) => byteLength(JSON.stringify(value)) <= bytes, {
+      message: `${label} must fit in ${bytes / 1024} KiB.`,
+    })
+}
+
+const stateField = z.strictObject({
+  key: localId,
+  scope: z.enum(STATE_SCOPES),
+  description: z.string().max(500).default(""),
+  // The JSON Schema subset tool parameters use, at any root type.
+  schema: boundedJson("A state schema", MODULE_LIMITS.stateSchemaBytes)
+    .transform((schema) => schema as ArgumentSchema)
+    .superRefine((schema, ctx) => {
+      const problem = valueSchemaProblem(schema)
+      if (problem)
+        ctx.addIssue({ code: "custom", message: `State ${problem}.` })
+    }),
 })
 
 const toolHandler = z.discriminatedUnion("kind", [
@@ -158,6 +207,17 @@ const tool = z.strictObject({
     }),
   permissions,
   handler: toolHandler,
+  /** Fixed settings for a builtin handler, checked by the runtime registry. */
+  config: boundedJson("Tool config", MODULE_LIMITS.bindingBytes).optional(),
+  /** Offer the tool only while this module-visible state condition holds. */
+  when: z
+    .strictObject({
+      key: localId,
+      scope: z.enum(["story", "module"]).default("module"),
+      present: z.boolean().optional(),
+      equals: boundedJson("A condition value", 512).optional(),
+    })
+    .optional(),
 })
 
 const hook = z.strictObject({
@@ -168,6 +228,18 @@ const hook = z.strictObject({
     z.strictObject({ kind: z.literal("tool"), tool: z.string() }),
   ]),
   permissions,
+  topic: topic.optional(),
+  /** Only deliver `module.event` from this module. */
+  from: moduleId.optional(),
+  arguments: boundedJson("Hook arguments", MODULE_LIMITS.bindingBytes)
+    .refine(
+      (value) =>
+        typeof value === "object" && value !== null && !Array.isArray(value),
+      "Hook arguments must be an object."
+    )
+    .optional(),
+  /** A required hook that fails blocks narration (turn.start, turn.beforeWrite) or the emitting call. */
+  required: z.boolean().default(false),
 })
 
 const script = z.strictObject({
@@ -197,6 +269,7 @@ export const moduleManifest = z
     tools: z.array(tool).max(MODULE_LIMITS.tools).default([]),
     hooks: z.array(hook).max(MODULE_LIMITS.hooks).default([]),
     scripts: z.array(script).max(MODULE_LIMITS.scripts).default([]),
+    state: z.array(stateField).max(MODULE_LIMITS.stateFields).default([]),
   })
   .superRefine((manifest, ctx) => {
     const issue = (message: string, path: (string | number)[]) =>
@@ -259,7 +332,6 @@ export const moduleManifest = z
     }
 
     unique(manifest.tools, (t) => t.name, "Tool", ["tools"], issue)
-    const tools = new Set(manifest.tools.map((t) => t.name))
     for (const [i, entry] of manifest.tools.entries()) {
       if (new Set(entry.stages).size !== entry.stages.length)
         issue("A tool lists a stage twice.", ["tools", i, "stages"])
@@ -272,6 +344,18 @@ export const moduleManifest = z
       checkPermissions(entry.permissions, ["tools", i, "permissions"])
     }
 
+    unique(manifest.state, (f) => f.key, "State key", ["state"], issue)
+    const moduleKeys = new Set(
+      manifest.state.filter((f) => f.scope === "module").map((f) => f.key)
+    )
+    for (const [i, entry] of manifest.tools.entries())
+      if (entry.when?.scope === "module" && !moduleKeys.has(entry.when.key))
+        issue(`State key ${entry.when.key} is not declared.`, [
+          "tools",
+          i,
+          "when",
+        ])
+
     unique(manifest.hooks, (h) => h.id, "Hook", ["hooks"], issue)
     for (const [i, entry] of manifest.hooks.entries()) {
       const target = entry.target
@@ -281,8 +365,32 @@ export const moduleManifest = z
           i,
           "target",
         ])
-      if (target.kind === "tool" && !tools.has(target.tool))
-        issue(`Tool ${target.tool} is not declared.`, ["hooks", i, "target"])
+      if (target.kind === "tool") {
+        const declared = manifest.tools.find((t) => t.name === target.tool)
+        if (!declared)
+          issue(`Tool ${target.tool} is not declared.`, ["hooks", i, "target"])
+        else if (entry.arguments !== undefined) {
+          const problem = argumentProblem(
+            declared.parameters,
+            entry.arguments,
+            "hook arguments"
+          )
+          if (problem)
+            issue(`Hook ${entry.id}: ${problem}.`, ["hooks", i, "arguments"])
+        }
+      }
+      if ((entry.event === "module.event") !== (entry.topic !== undefined))
+        issue("A module.event hook needs a topic, and only it takes one.", [
+          "hooks",
+          i,
+          "topic",
+        ])
+      if (entry.from !== undefined && entry.event !== "module.event")
+        issue("Only a module.event hook filters by sender.", [
+          "hooks",
+          i,
+          "from",
+        ])
       checkPermissions(entry.permissions, ["hooks", i, "permissions"])
     }
   })
@@ -290,6 +398,10 @@ export const moduleManifest = z
 export type ModuleManifestInput = z.input<typeof moduleManifest>
 export type ModuleManifest = z.output<typeof moduleManifest>
 export type ModulePermission = (typeof MODULE_PERMISSIONS)[number]
+export type HookEvent = (typeof HOOK_EVENTS)[number]
+export type ModuleTool = ModuleManifest["tools"][number]
+export type ModuleHook = ModuleManifest["hooks"][number]
+export type ModuleStateDeclaration = ModuleManifest["state"][number]
 
 function byteLength(text: string): number {
   return new TextEncoder().encode(text).length

@@ -232,6 +232,7 @@ const USAGE: GenerationUsage = {
   reasoningTokens: 0,
   costUsd: 0.0001,
   cachedPromptTokens: null,
+  cacheWriteTokens: 154,
   upstreamPromptCostUsd: null,
   upstreamCompletionCostUsd: null,
   isByok: null,
@@ -353,6 +354,7 @@ describe("the run registry and loop", () => {
     expect(end.entryId).toBe("entry-1")
     expect(end.error).toBeNull()
     expect(end.usage).toEqual(USAGE)
+    expect(sub.events).toContainEqual({ type: "usage", usage: USAGE })
 
     // The persist got the whole continuation, tied to the turn and the ledger
     // row the loop opened.

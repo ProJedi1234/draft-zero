@@ -296,6 +296,8 @@ test("serializes racing publications and rejects effects staged against stale st
   const storyId = await story()
   const firstRow = take(storyId, 0)
   const secondRow = take(storyId, 1)
+  const reader = await open(storyId)
+  expect(reader.forModule("world").read()).toEqual([])
   const [first, second] = await Promise.all([
     open(storyId, firstRow.entryId),
     open(storyId, secondRow.entryId),
@@ -345,6 +347,7 @@ test("serializes racing publications and rejects effects staged against stale st
       .where(eq(storyEntries.storyId, storyId))
   ).toEqual([{ id: firstRow.entryId }])
   expect(await read(storyId)).toEqual([{ address: clock, value: 1 }])
+  await expect(publish(reader, secondRow)).rejects.toThrow(EngineStateConflict)
   const fresh = await open(storyId, secondRow.entryId)
   expect(fresh.forModule("world").stage([set(clock, 2)]).ok).toBe(true)
   expect(await publish(fresh, secondRow)).toBe("committed")
@@ -519,4 +522,42 @@ test("resolves retries, alternate takes, rewind, undo, story copies, and deletio
       .where(eq(engineStateEffects.storyId, storyId))
   ).toEqual([])
   expect(await read(copyId)).toHaveLength(3)
+})
+
+test("a rejected publication rolls the new take and its journal back together", async () => {
+  const { persistGeneratedEntry } = await import("@/lib/db/entry-writes")
+  const { storyOps } = await import("@/lib/db/schema")
+  const storyId = await story()
+  const first = await persistGeneratedEntry(storyId, "First take")
+  if (!first.ok) throw new Error(first.error)
+  const entry = first.data.entry
+  const rejected = async (tx: DrizzleTx, anchor: { entryId: string }) => {
+    const [inserted] = await tx
+      .select()
+      .from(storyEntries)
+      .where(eq(storyEntries.id, anchor.entryId))
+    expect(inserted?.isActive).toBe(true)
+    const journal = await tx
+      .select()
+      .from(storyOps)
+      .where(eq(storyOps.storyId, storyId))
+    expect(journal).toHaveLength(2)
+    throw new EngineStateConflict("Live state changed during this run.")
+  }
+  for (const variantGroupId of [undefined, entry.variantGroupId]) {
+    await expect(
+      persistGeneratedEntry(storyId, "Unpublished take", {
+        variantGroupId,
+        commitEffects: rejected,
+      })
+    ).rejects.toThrow(EngineStateConflict)
+    const entries = await db
+      .select()
+      .from(storyEntries)
+      .where(eq(storyEntries.storyId, storyId))
+    expect(entries.map((e) => [e.id, e.isActive])).toEqual([[entry.id, true]])
+    expect(
+      await db.select().from(storyOps).where(eq(storyOps.storyId, storyId))
+    ).toHaveLength(1)
+  }
 })

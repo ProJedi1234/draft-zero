@@ -25,6 +25,14 @@ export function schemaProblem(
   return check(schema, path, 0, true)
 }
 
+/** Like `schemaProblem`, but any supported type may sit at the root. */
+export function valueSchemaProblem(
+  schema: unknown,
+  path = "schema"
+): string | null {
+  return check(schema, path, 0)
+}
+
 function check(
   schema: unknown,
   path: string,

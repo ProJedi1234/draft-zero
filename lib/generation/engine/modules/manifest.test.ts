@@ -230,6 +230,101 @@ describe("moduleManifest", () => {
   })
 })
 
+describe("runtime declarations", () => {
+  const tool = {
+    name: "earn",
+    description: "Add coins.",
+    stages: ["input" as const],
+    parameters: {
+      type: "object",
+      properties: { by: { type: "integer" } },
+      required: ["by"],
+      additionalProperties: false,
+    },
+    permissions: ["state.write" as const],
+    handler: { kind: "builtin" as const, name: "state.adjust" },
+    config: { key: "gold" },
+  }
+  const base = (extra: Record<string, unknown>) =>
+    manifestFixture({
+      permissions: ["state.read", "state.write"],
+      state: [{ key: "gold", scope: "story", schema: { type: "integer" } }],
+      tools: [tool],
+      ...extra,
+    })
+
+  test("accepts state, tool config and conditions, and event hooks", () => {
+    const parsed = moduleManifest.parse(
+      base({
+        hooks: [
+          {
+            id: "pay",
+            event: "module.event",
+            topic: "shop.bought",
+            from: "shop",
+            target: { kind: "tool", tool: "earn" },
+            arguments: { by: -1 },
+            permissions: ["state.write"],
+            required: true,
+          },
+        ],
+      })
+    )
+    expect(parsed.state[0]).toEqual({
+      key: "gold",
+      scope: "story",
+      description: "",
+      schema: { type: "integer" },
+    })
+    expect(parsed.hooks[0].required).toBe(true)
+  })
+
+  test("rejects state schemas the argument validator cannot enforce", () => {
+    expect(
+      firstIssue(
+        base({
+          state: [{ key: "name", scope: "module", schema: { type: "string" } }],
+        })
+      )
+    ).toBe("State schema.maxLength is required.")
+  })
+
+  test("checks hook topics, sender filters, and arguments", () => {
+    const hook = (extra: Record<string, unknown>) =>
+      firstIssue(
+        base({
+          hooks: [
+            {
+              id: "h",
+              event: "turn.start",
+              target: { kind: "tool", tool: "earn" },
+              arguments: { by: 1 },
+              ...extra,
+            },
+          ],
+        })
+      )
+    expect(hook({ topic: "a.b" })).toBe(
+      "A module.event hook needs a topic, and only it takes one."
+    )
+    expect(hook({ event: "module.event" })).toBe(
+      "A module.event hook needs a topic, and only it takes one."
+    )
+    expect(hook({ from: "shop" })).toBe(
+      "Only a module.event hook filters by sender."
+    )
+    expect(hook({ arguments: { by: "x" } })).toBe(
+      "Hook h: hook arguments.by must be a number."
+    )
+  })
+
+  test("requires a module condition to name a declared module key", () => {
+    expect(
+      firstIssue(base({ tools: [{ ...tool, when: { key: "open" } }] }))
+    ).toBe("State key open is not declared.")
+  })
+})
+
 describe("satisfies", () => {
   test.each([
     ["1.4.0", "^1.2.0", true],

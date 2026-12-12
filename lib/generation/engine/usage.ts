@@ -1,5 +1,4 @@
-// Per-turn spend, split by role. Each provider request still owns one ledger
-// row; this view adds cache-write tokens, which the ledger has no column for.
+// Per-turn spend, split by role. Each provider request owns one ledger row.
 import type { GenerationUsage } from "@/lib/generation/types"
 import type { SettledCallStatus } from "@/lib/types"
 
@@ -14,8 +13,6 @@ export interface EngineCallRecord {
   status: SettledCallStatus
   generationId: string | null
   usage: GenerationUsage | null
-  /** Prompt tokens written to the provider cache. Null when not reported. */
-  cacheWriteTokens: number | null
 }
 
 export interface RoleSpend {
@@ -58,7 +55,7 @@ function add(spend: RoleSpend, entry: EngineCallRecord): void {
   spend.completionTokens += usage?.completionTokens ?? 0
   spend.reasoningTokens += usage?.reasoningTokens ?? 0
   spend.cacheReadTokens += usage?.cachedPromptTokens ?? 0
-  spend.cacheWriteTokens += entry.cacheWriteTokens ?? 0
+  spend.cacheWriteTokens += usage?.cacheWriteTokens ?? 0
   if (usage?.costUsd == null) spend.unpricedRequests++
   else spend.costUsd += usage.costUsd
 }

@@ -30,9 +30,9 @@ Skills give the story agent optional instructions and tools that it loads on dem
 - Invalid arguments, timeouts and limits return `{"error": …}` to the agent. `RequiredOperationError` and the turn's abort propagate.
 - Sessions share nothing, so activations and call counts end with the turn.
 
-## Integration (phase 3)
+## Live integration
 
-- Adapt each enabled module (2B) into `SkillDescriptor`s and build one catalog per resolved module set.
+- The module runtime adapts active installations into descriptors and builds one catalog for the run.
 - Create a session per run with that turn's grants.
 - Append `session.index()` to the context from 2D.
 - Pass `session.tools` to `runEngineTurn`, alongside any fixed tools: `() => [...fixed, ...session.tools()]`.

@@ -23,6 +23,19 @@ import { scheduleAtmosphere } from "@/lib/generation/atmosphere"
 import { recordCallStarted, settleCall } from "@/lib/generation/calls"
 import { resolveKeyForModel } from "@/lib/generation/key"
 import { createAgentRound } from "@/lib/generation/engine/provider"
+import { engineLimits } from "@/lib/generation/engine/limits"
+import {
+  openEngineStateRun,
+  EngineStateConflict,
+  type EngineStateRun,
+} from "@/lib/generation/engine/state"
+import { RequiredOperationError } from "@/lib/generation/engine/types"
+import type { ModuleResolution } from "@/lib/generation/engine/modules/resolve"
+import {
+  prepareModuleRuntime,
+  type ModuleRuntime,
+} from "@/lib/generation/engine/runtime"
+import { createTurnSpend, type TurnSpend } from "@/lib/generation/engine/usage"
 import { runEngineTurn } from "@/lib/generation/engine/turn"
 import {
   engineMessages,
@@ -62,6 +75,7 @@ import {
 
 /** How long a finished run stays addressable, so a subscriber racing the finish still gets snapshot + end. */
 const LINGER_MS = 60_000
+const PERSIST_ERROR = "Generation finished but the passage couldn't be saved."
 
 /** Undefined for anything not a positive integer, so the provider keeps its own default. */
 function positiveEnvInt(name: string): number | undefined {
@@ -296,7 +310,11 @@ export interface LaunchOpts {
   turnId: string | null
   variantGroupId?: string
   context: ComposedContext
-  agent?: { settings: GenerationSettings; storyTitle: string }
+  agent?: {
+    settings: GenerationSettings
+    storyTitle: string
+    modules: ModuleResolution
+  }
   settings: GenerationSettings
   profileName: string | null
 }
@@ -458,12 +476,17 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   const { signal } = run.upstream
   let status: SettledCallStatus = "ok"
   let error: string | null = null
+  let state: EngineStateRun | undefined
+  let runtime: ModuleRuntime | undefined
+  let publish = true
+  const spend = opts.agent ? createTurnSpend() : undefined
   const write = async (direction?: string) => {
     signal.throwIfAborted()
     const result = await streamNarration(
       run,
       narrationContext(opts.context, direction),
-      Boolean(opts.agent)
+      Boolean(opts.agent),
+      spend
     )
     status = result.status
     error = result.errorMessage
@@ -474,32 +497,109 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
 
   try {
     if (opts.agent) {
+      signal.throwIfAborted()
+      const prepared = prepareModuleRuntime({ resolution: opts.agent.modules })
+      for (const issue of prepared.issues) {
+        console.warn(
+          "[engine] module preparation",
+          run.runId,
+          issue.moduleId,
+          issue.kind
+        )
+      }
+      const missing = prepared.issues.find(
+        (issue) => issue.kind === "required_hook_unbound"
+      )
+      if (missing) throw new RequiredOperationError(missing.message)
+      state = await openEngineStateRun(await getDb(), {
+        storyId: run.storyId,
+        runId: run.runId,
+        retryVariantGroupId: run.variantGroupId,
+        fields: prepared.stateFields,
+      })
+      runtime = prepared.open({
+        state,
+        storyId: run.storyId,
+        runId: run.runId,
+        signal,
+      })
+      await runtime.start()
+      const maxCost = process.env.STORY_AGENT_MAX_COST_USD?.trim()
+      const limits = engineLimits({
+        maxCostUsd: maxCost ? Number(maxCost) : null,
+      })
       await runEngineTurn({
-        messages: engineMessages(opts.context),
+        messages: engineMessages(opts.context, {
+          maxPromptChars: limits.maxPromptChars,
+          skillIndex: runtime.index(),
+        }),
+        tools: runtime.tools,
         signal,
         round: createAgentRound({
           storyId: run.storyId,
           storyTitle: opts.agent.storyTitle,
           runId: run.runId,
-          maxTokens: 1024,
+          limits,
+          spend,
           requestKind: run.requestKind,
           settings: opts.agent.settings,
           subjectGroupId: run.variantGroupId ?? run.runId,
         }),
-        write,
+        write: runtime.write(write),
       })
     } else {
       await write()
     }
-  } catch {
+  } catch (cause) {
     status = signal.aborted ? "aborted" : "error"
+    if (
+      cause instanceof RequiredOperationError ||
+      cause instanceof EngineStateConflict
+    ) {
+      publish = false
+      error = cause.message
+    }
     error ??= "Generation failed. Try again."
   } finally {
+    if (runtime) {
+      try {
+        await runtime.finish({
+          status: signal.aborted
+            ? "stopped"
+            : status === "ok"
+              ? "completed"
+              : "failed",
+          passage: run.text || undefined,
+        })
+        const readiness = runtime.readiness()
+        if (!readiness.ready) throw new RequiredOperationError(readiness.reason)
+      } catch (cause) {
+        if (publish) {
+          error =
+            cause instanceof RequiredOperationError
+              ? cause.message
+              : "The story module could not finish the turn."
+        }
+        publish = false
+        status = "error"
+      }
+    }
+    for (const note of runtime?.diagnostics() ?? []) {
+      console.warn(
+        "[engine] module invocation",
+        run.runId,
+        note.moduleId,
+        note.hook ?? note.tool,
+        note.kind
+      )
+    }
     await finishRun(
       run,
       signal.aborted ? "aborted" : status,
       error,
-      opts.agent ? run.runId : undefined
+      opts.agent ? run.runId : undefined,
+      state?.commit,
+      publish
     )
   }
 }
@@ -507,7 +607,8 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
 async function streamNarration(
   run: LiveRun,
   context: ComposedContext,
-  requireCompletion: boolean
+  requireCompletion: boolean,
+  spend?: TurnSpend
 ) {
   const key = resolveKeyForModel(run.settings.modelId)
 
@@ -621,6 +722,14 @@ async function streamNarration(
       generationId,
       usage: run.usage,
     })
+    spend?.record({
+      role: "narrator",
+      callId: run.callId,
+      modelId: run.settings.modelId,
+      status,
+      generationId,
+      usage: run.usage,
+    })
     // Only for a call that never finished: a completed one already told us
     // its cost on the final chunk, and asking again would buy nothing.
     // Fire-and-forget — reconciliation backs off across ~15s and the writer's
@@ -671,17 +780,19 @@ async function finishRun(
   run: LiveRun,
   status: SettledCallStatus,
   errorMessage: string | null,
-  generatedEntryId?: string
+  generatedEntryId?: string,
+  commitEffects?: EngineStateRun["commit"],
+  publish = true
 ): Promise<void> {
   let entryId: string | null = null
-  let persistFailed = false
+  let persistError: string | null = null
   const trimmed = run.text.trim()
   // Stop and mid-stream error keep their partial prose — the writer's
   // half-finished passage is worth more than tidiness about how it ended.
   // Empty text persists nothing: there is no such thing as a blank passage.
   // A discarded run persists nothing either: its manuscript is being deleted,
   // and the refusal that persist would earn is not an error worth a toast.
-  if (trimmed !== "" && !run.discarded) {
+  if (publish && trimmed !== "" && !run.discarded) {
     const generation: EntryGeneration = {
       modelId: run.settings.modelId,
       thinking: run.settings.thinking,
@@ -697,6 +808,7 @@ async function finishRun(
         generation,
         callId: run.callId,
         entryId: generatedEntryId,
+        commitEffects,
       })
       if (persisted.ok) {
         entryId = persisted.data.entry.id
@@ -705,11 +817,12 @@ async function finishRun(
         // logged because losing text should never be silent on the server,
         // even when refusing was the right call.
         console.error("[live] persist refused:", persisted.error)
-        persistFailed = true
+        persistError = PERSIST_ERROR
       }
     } catch (err) {
       console.error("[live] persist failed", err)
-      persistFailed = true
+      persistError =
+        err instanceof EngineStateConflict ? err.message : PERSIST_ERROR
     }
   }
 
@@ -720,13 +833,9 @@ async function finishRun(
   // toast an error gets.
   const end: RunEndFrame = {
     type: "end",
-    status: persistFailed ? "error" : status,
+    status: persistError ? "error" : status,
     entryId,
-    error: persistFailed
-      ? "Generation finished but the passage couldn't be saved."
-      : status === "error"
-        ? errorMessage
-        : null,
+    error: persistError ?? (status === "error" ? errorMessage : null),
     usage: run.usage,
   }
 

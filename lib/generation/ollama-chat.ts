@@ -169,6 +169,7 @@ export function ollamaChatUsage(
     reasoningTokens: 0,
     costUsd: 0,
     cachedPromptTokens: null,
+    cacheWriteTokens: null,
     upstreamPromptCostUsd: null,
     upstreamCompletionCostUsd: null,
     isByok: null,

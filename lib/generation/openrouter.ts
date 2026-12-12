@@ -143,6 +143,7 @@ export function openRouterUsage(usage: ChatUsage): GenerationUsage {
     reasoningTokens: usage.completionTokensDetails?.reasoningTokens ?? 0,
     costUsd: usage.cost ?? null,
     cachedPromptTokens: usage.promptTokensDetails?.cachedTokens ?? null,
+    cacheWriteTokens: usage.promptTokensDetails?.cacheWriteTokens ?? null,
     upstreamPromptCostUsd:
       usage.costDetails?.upstreamInferencePromptCost ?? null,
     upstreamCompletionCostUsd:

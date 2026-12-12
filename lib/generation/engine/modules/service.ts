@@ -1,16 +1,16 @@
 // lib/generation/engine/modules/service.ts — Install and activate story modules.
 //
-// Every write locks the story row, loads the story's modules, and resolves the
-// state it is about to write. A change that would leave an enabled module
-// unable to activate is refused with `conflict`, so stored state stays
-// resolvable. Nothing publishes to the sync bus yet because no client reads
-// modules; phase 3 adds the event alongside the first reader.
+// Every write locks the story row and rejects changes that would add module
+// resolution issues. A generation reservation also guards its module snapshot.
 import "server-only"
 
+import { isDeepStrictEqual } from "node:util"
 import { and, asc, eq } from "drizzle-orm"
 
 import { getDb, type DrizzleDb, type DrizzleTx } from "@/lib/db/client"
 import { stories, storyModules } from "@/lib/db/schema"
+import { refuseDuringRun } from "@/lib/generation/live"
+import { commitChange } from "@/lib/services/commit"
 import type { Service } from "@/lib/services/context"
 import {
   fail,
@@ -112,7 +112,7 @@ export const installModule: Service<InstallModuleInput, ModuleRecord> = async (
     const refused = refuseIfBroken(current, [...current, record])
     if (refused) return refused
     await tx.insert(storyModules).values(toRow(storyId, record))
-    return ok(record)
+    return ok({ value: record, changed: true })
   })
 }
 
@@ -125,6 +125,12 @@ export const updateModule: Service<UpdateModuleInput, ModuleRecord> = async (
   return mutate(storyId, async (tx, current, stored) => {
     const row = stored.get(manifest.id)
     if (!row) return fail("not_found", MODULE_NOT_FOUND)
+    const existing = current.find((m) => m.moduleId === manifest.id)
+    if (
+      existing?.version === manifest.version &&
+      isDeepStrictEqual(existing.manifest, manifest)
+    )
+      return ok({ value: existing, changed: false })
     const record: ModuleRecord = {
       ...fromRow(row),
       version: manifest.version,
@@ -137,7 +143,7 @@ export const updateModule: Service<UpdateModuleInput, ModuleRecord> = async (
       .update(storyModules)
       .set(toRow(storyId, record))
       .where(byKey(storyId, record.moduleId))
-    return ok(record)
+    return ok({ value: record, changed: true })
   })
 }
 
@@ -157,7 +163,7 @@ export const uninstallModule: Service<ModuleRefInput> = async (raw) => {
     const refused = refuseIfBroken(current, next)
     if (refused) return refused
     await tx.delete(storyModules).where(byKey(storyId, moduleId))
-    return ok(null)
+    return ok({ value: null, changed: true })
   })
 }
 
@@ -176,7 +182,8 @@ async function setEnabled(
         "conflict",
         `${moduleId} no longer validates. Update or uninstall it.`
       )
-    if (existing.enabled === enabled) return ok(existing)
+    if (existing.enabled === enabled)
+      return ok({ value: existing, changed: false })
     const record = { ...existing, enabled, updatedAt: new Date().toISOString() }
     const refused = refuseIfBroken(current, replace(current, record))
     if (refused) return refused
@@ -184,7 +191,7 @@ async function setEnabled(
       .update(storyModules)
       .set({ enabled, updatedAt: record.updatedAt })
       .where(byKey(storyId, moduleId))
-    return ok(record)
+    return ok({ value: record, changed: true })
   })
 }
 
@@ -195,10 +202,12 @@ async function mutate<T>(
     tx: DrizzleTx,
     current: ModuleRecord[],
     stored: Map<string, Row>
-  ) => Promise<ServiceResult<T>>
+  ) => Promise<ServiceResult<{ value: T; changed: boolean }>>
 ): Promise<ServiceResult<T>> {
+  const busy = refuseDuringRun(storyId)
+  if (busy) return fail("conflict", busy.error)
   const db = await getDb()
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [story] = await tx
       .select({ id: stories.id })
       .from(stories)
@@ -206,8 +215,13 @@ async function mutate<T>(
       .for("update")
     if (!story) return fail("not_found", STORY_NOT_FOUND)
     const { records, rows } = await readModules(tx, storyId)
+    const busy = refuseDuringRun(storyId)
+    if (busy) return fail("conflict", busy.error)
     return write(tx, records, new Map(rows.map((row) => [row.moduleId, row])))
   })
+  if (!result.ok) return result
+  if (result.data.changed) commitChange(storyId)
+  return ok(result.data.value)
 }
 
 // Compares against the current state so an already broken module (an older

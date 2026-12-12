@@ -1,6 +1,6 @@
 # Story modules (track 2B)
 
-A module is a validated, data-only manifest installed per story. This directory stores, validates, and resolves modules. It never runs module code, and it does not import the live run registry.
+A module is a validated, data-only manifest installed per story. This directory stores, validates, and resolves modules. The service consults the generation reservation before changing installations.
 
 ## Files
 
@@ -20,10 +20,11 @@ A module is a validated, data-only manifest installed per story. This directory 
 - `resources`: up to 32 inline files (`text/markdown`, `text/plain`, `application/json`), 64 KiB each, relative paths with no dot segments. JSON must parse.
 - `skills`: `{ id, name (60 characters), description, markdown }`, 32 KiB each. Resources and skills share a 256 KiB total.
 - `tools`: `{ name, description, stages: ["input" | "output"], parameters, permissions, handler }`. Names are snake case with single underscores, at most 32 characters. `parameters` must pass 2C's `schemaProblem` (closed objects, bounded strings and arrays) and fit in 8 KiB, so any installed module adapts into `createSkillCatalog` without a `SkillCatalogError`. `handler` is `{ kind: "builtin", name }` or `{ kind: "script", script }`. `story_write` is reserved.
-- `hooks`: `{ id, event, target: { kind: "script", script } | { kind: "tool", tool }, permissions }`. Events are `turn.start`, `turn.beforeWrite`, `turn.afterWrite`, `turn.finish`.
+- `hooks`: `{ id, event, target: { kind: "script", script } | { kind: "tool", tool }, permissions }`. Lifecycle events are `turn.start`, `turn.beforeWrite`, `turn.afterWrite` and `turn.finish`. A `module.event` subscription takes a topic and an optional sender filter.
+- `state`: up to 16 fields with a local key, scope (`story`, `entity`, or private `module`) and a bounded JSON schema. The state service enforces the owning module on every write.
 - `scripts`: `{ id, runtime: "javascript", entry (a resource path), permissions }`. Declared only.
 
-Every object is strict, so an unknown key fails validation.
+Tools can bind fixed handler `config` and use a `when` condition on visible state. Hooks may provide validated `arguments` and set `required: true`. Each declaration uses a strict object schema.
 
 ## Service
 
@@ -46,15 +47,10 @@ resolveStoryModules(storyId, tx?): Promise<{ active: ModuleManifest[]; issues: M
 ```
 
 - `active` lists enabled modules whose dependencies are installed, enabled, in range, active, and acyclic. Each module follows its dependencies. The order is depth-first from enabled ids in sorted order, so it is stable for a given state.
-- Tool names are unique across `active`. On a clash the first module in order keeps the name and the other is reported as `tool_conflict`.
+- Bound tools use the module id as their namespace. Story and entity fields have a single writer per scope and key. Conflicting declarations produce a `state_conflict` issue.
 - `issues` explains each enabled module that did not activate, and every stored row that no longer validates (`invalid_manifest`), enabled or not.
 - Pass a transaction handle to read inside the caller's transaction. Several reads share one snapshot only under REPEATABLE READ.
 
-## Left for phase 3
+## Live turns
 
-- Snapshot `resolveStoryModules` at run start and adapt each active module into 2C `SkillDescriptor`s. Map `builtin` handler names there. 2C needs a 1-200 character `summary`, so fall back to `name` when a description is empty.
-- Drop the cross-module `tool_conflict` rule if the adapter namespaces tools by skill id (`<skillId>__<tool>`), since the names then cannot clash.
-- Decide whether module writes are refused during a run (`refuseDuringRun`).
-- Publish a sync event when a client first reads modules. Nothing is published today.
-- Copy modules in story duplication.
-- Add routes, MCP tools, and UI.
+The receipt transaction snapshots the resolved packages. The runtime binds them to server-owned handlers, state and a per-run skill session. Installation changes publish a story-scoped change after commit. Duplicating a story copies the installation records, including disabled modules. See [the turn contract](../../../../docs/STORY-ENGINE.md) and [the runtime](../runtime/README.md) for binding, permissions, and required hooks.
