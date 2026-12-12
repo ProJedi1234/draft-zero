@@ -56,7 +56,8 @@ interface EngineTurnInput {
   round: AgentRound
   write: (direction?: string) => Promise<string>
   signal: AbortSignal
-  tools?: readonly EngineTool[]
+  /** A function is re-read before every round, so tools bound mid-turn appear on the next round. */
+  tools?: readonly EngineTool[] | (() => readonly EngineTool[])
 }
 
 /** The caller owns delivery and persistence. Callbacks should observe the turn's signal. */
@@ -83,20 +84,20 @@ export async function runEngineTurn({
     stage: EngineStage,
     passage?: string
   ): Promise<string | undefined> {
-    const handlers = new Map(
-      tools
-        .filter(
-          (tool) =>
-            tool.definition.function.name !== STORY_WRITE_TOOL_NAME &&
-            tool.stages.includes(stage)
-        )
-        .map((tool) => [tool.definition.function.name, tool])
-    )
-    const offered = [...handlers.values()].map((tool) => tool.definition)
-    if (stage === "input") offered.push(writeTool)
-
     for (let index = 0; index < MAX_ROUNDS_PER_STAGE; index++) {
       signal.throwIfAborted()
+      // Calls dispatch only against what this round offered.
+      const handlers = new Map(
+        (typeof tools === "function" ? tools() : tools)
+          .filter(
+            (tool) =>
+              tool.definition.function.name !== STORY_WRITE_TOOL_NAME &&
+              tool.stages.includes(stage)
+          )
+          .map((tool) => [tool.definition.function.name, tool])
+      )
+      const offered = [...handlers.values()].map((tool) => tool.definition)
+      if (stage === "input") offered.push(writeTool)
       let answer: Awaited<ReturnType<AgentRound>>
       try {
         answer = await round({
