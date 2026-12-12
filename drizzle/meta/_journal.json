@@ -253,6 +253,13 @@
       "when": 1797098423806,
       "tag": "0035_engine_turn_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797100266980,
+      "tag": "0036_engine_state_effects",
+      "breakpoints": true
     }
   ]
 }

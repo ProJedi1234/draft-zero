@@ -28,6 +28,7 @@ import {
   worldPatches,
 } from "@/lib/db/schema"
 import { storyVersionBump } from "@/lib/db/story-version"
+import { copyEngineState } from "@/lib/generation/engine/state/storage"
 import { listOllamaChatModels } from "@/lib/generation/ollama"
 import { discardStoryRun } from "@/lib/generation/live"
 import {
@@ -470,6 +471,10 @@ export async function duplicateStory(
         })
         // The lorebook is per-story, so a copy needs its own copy of the lore.
         const loreIds = new Map<string, string>()
+        const entityCopies = new Map<
+          string,
+          { id: string; incarnation: string }
+        >()
         const copiedRevisions = new Set(
           revisions
             .filter((revision) => entryIds.has(revision.entryId))
@@ -488,11 +493,17 @@ export async function duplicateStory(
             return []
 
           const loreId = crypto.randomUUID()
+          const stateIncarnation = crypto.randomUUID()
           loreIds.set(entry.id, loreId)
+          entityCopies.set(entry.stateIncarnation, {
+            id: loreId,
+            incarnation: stateIncarnation,
+          })
           return [
             {
               ...entry,
               id: loreId,
+              stateIncarnation,
               storyId: copyId,
               anchorEntryId,
               createdAt: now,
@@ -555,6 +566,13 @@ export async function duplicateStory(
           await tx.insert(loreDismissals).values(dismissalRows)
         if (patchRows.length > 0)
           await tx.insert(worldPatches).values(patchRows)
+        if (scope !== "opening" && entryIds.size > 0)
+          await copyEngineState(tx, {
+            sourceId: id,
+            copyId,
+            entryIds,
+            entityCopies,
+          })
         return ok(row)
       },
       { isolationLevel: "repeatable read" }

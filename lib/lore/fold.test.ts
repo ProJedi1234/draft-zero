@@ -11,6 +11,7 @@ function row(name: string, overrides: Partial<LorebookEntryRow> = {}) {
   return {
     id: name.toLowerCase(),
     storyId: "story",
+    stateIncarnation: crypto.randomUUID(),
     name,
     category: "character",
     keysJson: JSON.stringify([name]),

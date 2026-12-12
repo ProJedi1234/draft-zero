@@ -404,6 +404,7 @@ describe("duplicateStory", () => {
     db.next([])
     db.next([])
     db.next([])
+    db.next([])
 
     const result = await stories.duplicateStory(
       { id: STORY, copyId: COPY },
@@ -422,6 +423,7 @@ describe("duplicateStory", () => {
       "insert",
       "insert",
       "insert",
+      "select",
     ])
     expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       id: COPY,

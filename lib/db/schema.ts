@@ -18,6 +18,7 @@ import {
   primaryKey,
   text,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core"
 
 import type { WorldPatchSource } from "@/lib/services/world.schema"
@@ -253,6 +254,25 @@ export const storyEntries = pgTable(
     index("story_entries_story_live_idx")
       .on(table.storyId, table.position, table.variantIndex)
       .where(sql`"deleted_at" is null`),
+  ]
+)
+
+export const engineStateEffects = pgTable(
+  "engine_state_effects",
+  {
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    runId: text("run_id").notNull(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => storyEntries.id, { onDelete: "cascade" }),
+    variantGroupId: text("variant_group_id").notNull(),
+    opsJson: text("ops_json").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.storyId, table.runId] }),
+    uniqueIndex("engine_state_effects_entry_idx").on(table.entryId),
   ]
 )
 
@@ -522,6 +542,7 @@ export const lorebookEntries = pgTable(
   "lorebook_entries",
   {
     id: text("id").primaryKey(),
+    stateIncarnation: uuid("state_incarnation").notNull().defaultRandom(),
     /** Lore is scoped to one story; there is no global lorebook. */
     storyId: text("story_id")
       .notNull()
