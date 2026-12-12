@@ -288,11 +288,15 @@ export function createSkillSession({
     stages: ["input", "output"],
     async execute(args, context) {
       const { signal } = context
+      const kind =
+        typeof args.skill === "string" && typeof args.reference === "string"
+          ? "refused"
+          : "invalid"
       const skill = findVisible(args.skill)
       if (!skill || !activeIds.includes(skill.id))
         return refusal(
           context,
-          typeof args.skill === "string" ? "refused" : "invalid",
+          kind,
           "Load the skill before reading its references."
         )
       const reference = skill.references?.find(
@@ -301,7 +305,7 @@ export function createSkillSession({
       if (!reference)
         return refusal(
           context,
-          typeof args.reference === "string" ? "refused" : "invalid",
+          kind,
           "That skill has no reference with that name."
         )
       try {

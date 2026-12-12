@@ -73,8 +73,16 @@ test("records call outcomes without arguments or results", async () => {
         hook: "h",
         message: "The script failed: Error: secret passage",
       },
+      {
+        moduleId: "bell",
+        kind: "hook_failed",
+        hook: "h",
+        message:
+          'The script returned an invalid outcome: Unrecognized key: "secret" at the top level.',
+      },
     ],
-    blocked: "bell hook h: The script failed: Error: secret passage",
+    blocked:
+      "bell hook h: The script returned an invalid state op: secret value",
     ledger: [{ callId: "row-1", role: "agent" }],
   })
 
@@ -94,8 +102,14 @@ test("records call outcomes without arguments or results", async () => {
   expect(recorded).toMatchObject({
     status: "ok",
     modules: ["bell"],
-    diagnostics: [{ kind: "hook_failed", message: "The script failed." }],
-    blocked: "bell hook h: The script failed.",
+    diagnostics: [
+      { kind: "hook_failed", message: "The script failed." },
+      {
+        kind: "hook_failed",
+        message: "The script returned an invalid outcome.",
+      },
+    ],
+    blocked: "bell hook h: The script returned an invalid state op.",
   })
 })
 

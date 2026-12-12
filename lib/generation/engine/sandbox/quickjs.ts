@@ -14,8 +14,15 @@ import { BuiltinRefusal, ToolTimeout } from "../runtime/builtins"
 import type { ScriptHost, ScriptOutcome } from "../runtime/types"
 import { stateOps } from "../state/ops"
 
-/** How ./worker.mjs starts a guest error, ahead of text the guest controls. */
-export const GUEST_ERROR_PREFIX = "The script failed: "
+/**
+ * Lead-ins of refusals whose remainder can echo guest data: a thrown error
+ * from ./worker.mjs, or a validation message naming the guest's keys.
+ */
+export const GUEST_TEXT_LEADS = [
+  "The script failed:",
+  "The script returned an invalid outcome:",
+  "The script returned an invalid state op:",
+] as const
 
 /** One call as ./worker.mjs receives it. */
 interface GuestCall {

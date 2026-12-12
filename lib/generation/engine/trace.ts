@@ -6,7 +6,7 @@
 // never keeps prompts, prose, tool arguments, tool results, or their error text. A restart
 // clears it; the ledger and committed effects are the durable record.
 import type { RuntimeDiagnostic, RuntimeIssue } from "./runtime/types"
-import { GUEST_ERROR_PREFIX } from "./sandbox/quickjs"
+import { GUEST_TEXT_LEADS } from "./sandbox/quickjs"
 import type { EngineStage, EngineTool, ToolFailure } from "./turn"
 
 const TURNS_PER_STORY = 8
@@ -162,10 +162,13 @@ export function publicationRefusal(input: {
   return input.endError !== echoed ? input.endError : null
 }
 
-/** A script's error text can echo the passage or state, so only its fixed lead-in stays. */
+/** A script's refusal text can echo the passage or state, so only its fixed lead-in stays. */
 function withoutGuestText(text: string): string {
-  const at = text.indexOf(GUEST_ERROR_PREFIX)
-  return at < 0 ? text : `${text.slice(0, at)}The script failed.`
+  for (const lead of GUEST_TEXT_LEADS) {
+    const at = text.indexOf(lead)
+    if (at >= 0) return `${text.slice(0, at + lead.length - 1)}.`
+  }
+  return text
 }
 
 function clipIssue(issue: RuntimeIssue): RuntimeIssue {
