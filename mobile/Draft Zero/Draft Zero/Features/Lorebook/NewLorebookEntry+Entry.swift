@@ -11,7 +11,9 @@ extension NewLorebookEntry {
             enabled: entry.enabled,
             alwaysActive: entry.alwaysActive,
             priority: entry.priority,
-            npc: entry.npc ?? false
+            npc: entry.npc ?? false,
+            autoUpdate: entry.autoUpdate,
+            wholeWord: entry.wholeWord
         )
     }
 
@@ -32,6 +34,8 @@ extension LorebookEntry {
         entry.alwaysActive = draft.alwaysActive
         entry.priority = draft.priority
         entry.npc = draft.npc
+        entry.autoUpdate = draft.autoUpdate
+        entry.wholeWord = draft.wholeWord
         return entry
     }
 }

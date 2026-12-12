@@ -29,6 +29,39 @@ struct SettingsTests {
         #expect(SettingsValidation.summarizer(summarizer) == "Temperature must be between 0 and 2.")
     }
 
+    @Test func cardsSettingsFollowSummarizerAndEncodeExplicitNulls() throws {
+        let data = Data("""
+        {"modelId":"lab/model","thinking":"high","providerTag":"lab","zdr":true,"passagesBetweenUpdates":4,
+         "defaultInstructions":"Remember names.","disabledCategories":["item"]}
+        """.utf8)
+        var settings = try JSONDecoder().decode(AppSettings.Cards.self, from: data)
+        #expect(settings.modelId == "lab/model")
+        #expect(settings.thinking == .high && settings.zdr)
+        #expect(settings.passagesBetweenUpdates == 4)
+        #expect(settings.defaultInstructions == "Remember names.")
+        #expect(settings.disabledCategories == [.item])
+        settings.setEnabled(false, for: .character)
+        settings.setEnabled(true, for: .item)
+        settings.chooseModel(nil, in: [])
+        let patch = try JSONValue.encoding(settings)
+        #expect(patch == .object([
+            "modelId": .null, "thinking": .string("off"), "providerTag": .null, "zdr": .bool(true),
+            "passagesBetweenUpdates": .number(4), "defaultInstructions": .string("Remember names."),
+            "disabledCategories": .strings(["character"]),
+        ]))
+    }
+
+    @Test func cardsSettingsValidatePaceAndInstructions() {
+        var settings = AppSettings.Cards()
+        #expect(settings.modelId == nil && settings.disabledCategories.isEmpty)
+        #expect(SettingsValidation.cards(settings) == nil)
+        settings.passagesBetweenUpdates = 21
+        #expect(SettingsValidation.cards(settings) != nil)
+        settings.passagesBetweenUpdates = 20
+        settings.defaultInstructions = String(repeating: "🌲", count: 1001)
+        #expect(SettingsValidation.cards(settings) != nil)
+    }
+
     @Test func atmosphereChecksInTheSchemasOrder() throws {
         var atmosphere = try payload().settings.atmosphere
         #expect(SettingsValidation.atmosphere(atmosphere) == nil)

@@ -10,6 +10,8 @@ nonisolated struct NewLorebookEntry: Sendable, Hashable {
     var alwaysActive: Bool = false
     var priority: Int = 50
     var npc: Bool = false
+    var autoUpdate = false
+    var wholeWord = false
 }
 
 nonisolated private struct LorebookRecordBox: Decodable, Sendable {
@@ -36,6 +38,8 @@ extension APIClient {
             "alwaysActive": .bool(entry.alwaysActive),
             "priority": .number(Double(entry.priority)),
             "npc": .bool(entry.npc),
+            "autoUpdate": .bool(entry.autoUpdate),
+            "wholeWord": .bool(entry.wholeWord),
         ]
         if let id { body["id"] = .string(id) }
         return try await service(.post, "api/lorebook", body: body, as: LorebookRecordBox.self).record

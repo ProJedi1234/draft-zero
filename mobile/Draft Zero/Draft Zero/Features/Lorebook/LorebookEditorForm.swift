@@ -10,6 +10,14 @@ struct LorebookEditorForm: View {
             if let message = editor.saveState.failureMessage {
                 LorebookSaveFailureSection(message: message, retry: editor.flush)
             }
+            if let title = LorebookOriginBadge.title(for: editor.base) {
+                Section {
+                    LorebookOriginBadge(title: title)
+                    Text("Editing the name, category, keys, or content makes this card yours.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             LorebookEntryFields(draft: $editor.draft, nameError: editor.nameError)
             LorebookCascadeSection(entries: model.cascade(from: editor.entryId))
             LorebookEditorFooter(name: editor.base.name, delete: deleteEntry)

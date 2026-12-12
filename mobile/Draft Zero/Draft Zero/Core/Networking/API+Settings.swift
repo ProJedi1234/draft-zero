@@ -22,6 +22,10 @@ extension APIClient {
         try await serviceVoid(.patch, "api/settings", body: ["summarizer": try JSONValue.encoding(summarizer)])
     }
 
+    func updateCards(_ cards: AppSettings.Cards) async throws {
+        try await updateAppSettings(["cards": try JSONValue.encoding(cards)])
+    }
+
     func updateAtmosphere(_ atmosphere: AppSettings.Atmosphere) async throws {
         try await serviceVoid(.patch, "api/settings", body: ["atmosphere": try JSONValue.encoding(atmosphere)])
     }

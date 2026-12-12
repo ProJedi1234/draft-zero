@@ -74,19 +74,20 @@ nonisolated enum SyncWireEvent: Decodable, Sendable {
     case hello
     case ping
     /// Something persisted changed. A nil story id is global: library, settings, profiles.
-    case change(storyId: String?)
+    case change(storyId: String?, covered: Bool = false, entities: [String]? = nil)
     case entity(Entity)
     case runStarted(storyId: String, runId: String)
     case imageRunStarted(storyId: String, runId: String)
     case deriveRunStarted(storyId: String, runId: String)
     case runEnded(storyId: String, runId: String, status: RunEndStatus)
     case summaryStopped(storyId: String)
+    case cardsStopped(storyId: String)
     case draft(Draft)
     case atmosphere(Atmosphere)
     case unknown
 
     private enum CodingKeys: String, CodingKey {
-        case type, storyId, runId, status
+        case type, storyId, runId, status, covered, entities
     }
 
     init(from decoder: Decoder) throws {
@@ -97,7 +98,12 @@ nonisolated enum SyncWireEvent: Decodable, Sendable {
         switch type {
         case "hello": self = .hello
         case "ping": self = .ping
-        case "change": self = .change(storyId: try container.decodeIfPresent(String.self, forKey: .storyId))
+        case "change":
+            self = .change(
+                storyId: try container.decodeIfPresent(String.self, forKey: .storyId),
+                covered: try container.decodeIfPresent(Bool.self, forKey: .covered) ?? false,
+                entities: try container.decodeIfPresent([String].self, forKey: .entities)
+            )
         case "entity": self = .entity(try Entity(from: decoder))
         case "run-started": self = .runStarted(storyId: try story(), runId: try run())
         case "image-run-started": self = .imageRunStarted(storyId: try story(), runId: try run())
@@ -109,6 +115,7 @@ nonisolated enum SyncWireEvent: Decodable, Sendable {
                 status: try container.decode(RunEndStatus.self, forKey: .status)
             )
         case "summary-stopped": self = .summaryStopped(storyId: try story())
+        case "cards-stopped": self = .cardsStopped(storyId: try story())
         case "draft": self = .draft(try Draft(from: decoder))
         case "atmosphere": self = .atmosphere(try Atmosphere(from: decoder))
         default: self = .unknown

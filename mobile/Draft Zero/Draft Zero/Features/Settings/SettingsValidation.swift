@@ -11,6 +11,16 @@ nonisolated enum SettingsValidation {
         return nil
     }
 
+    static func cards(_ value: AppSettings.Cards) -> String? {
+        if !AppSettings.Cards.updatePace.contains(value.passagesBetweenUpdates) {
+            return "Passages between updates must be between 1 and 20."
+        }
+        if value.defaultInstructions.utf16.count > StoryFeatures.Cards.instructionsLimit {
+            return "Instructions must be 2,000 characters or fewer."
+        }
+        return nil
+    }
+
     static func atmosphere(_ value: AppSettings.Atmosphere) -> String? {
         if !within(value.minConfidence, 0.5...0.95) { return "Confidence must be between 0.5 and 0.95." }
         if !within(value.temperature, 0...2) { return "Temperature must be between 0 and 2." }

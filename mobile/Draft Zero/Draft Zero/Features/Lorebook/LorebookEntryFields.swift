@@ -28,12 +28,15 @@ struct LorebookEntryFields: View {
             }
         }
 
-        if draft.category == .character {
-            Section {
-                Toggle("Living NPC", isOn: $draft.npc)
-            } footer: {
-                Text("Remembers what it witnesses and keeps a line of what is on its mind.")
+        Section {
+            if draft.category == .character {
+                Toggle(isOn: $draft.npc) {
+                    Text("Living NPC")
+                    Text("Remembers what it witnesses and keeps a line of what is on its mind.")
+                }
             }
+            Toggle("Let auto-cards maintain this", isOn: $draft.autoUpdate)
+            Toggle("Match whole words", isOn: $draft.wholeWord)
         }
 
         Section {
@@ -41,7 +44,9 @@ struct LorebookEntryFields: View {
         } header: {
             Text("Trigger Keys")
         } footer: {
-            Text("The entry joins the context when a key appears in recent story text. Case doesn't matter, and a key also matches inside longer words.")
+            Text(draft.wholeWord
+                ? "Keys match whole words in recent story text. Case doesn’t matter. Keys in scripts like Chinese or Thai can match within text."
+                : "The entry joins the context when a key appears in recent story text. Case doesn’t matter, and a key also matches inside longer words.")
         }
 
         Section {

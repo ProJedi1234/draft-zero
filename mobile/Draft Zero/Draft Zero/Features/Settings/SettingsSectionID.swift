@@ -9,6 +9,7 @@ enum SettingsSectionID: String, CaseIterable {
     case defaults
     case privacy
     case summarizer
+    case cards
     case atmosphere
     case images
     case keyboard

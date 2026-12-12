@@ -36,6 +36,9 @@ struct LorebookEntryRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                if let title = LorebookOriginBadge.title(for: entry) {
+                    LorebookOriginBadge(title: title)
+                }
                 if entry.alwaysActive || !entry.enabled {
                     HStack(spacing: 6) {
                         if entry.alwaysActive {
@@ -63,6 +66,7 @@ struct LorebookEntryRow: View {
         var parts = [entry.name.isEmpty ? "Untitled entry" : entry.name, entry.category.label]
         if !entry.keys.isEmpty { parts.append("Keys: \(entry.keys.joined(separator: ", "))") }
         parts.append("Priority \(entry.priority)")
+        if let title = LorebookOriginBadge.title(for: entry) { parts.append(title) }
         if entry.alwaysActive { parts.append("Always active") }
         if !entry.enabled { parts.append("Disabled") }
         if !entry.content.isEmpty { parts.append(String(entry.content.prefix(140))) }

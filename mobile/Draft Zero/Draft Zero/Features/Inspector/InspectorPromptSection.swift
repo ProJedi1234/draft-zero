@@ -52,6 +52,11 @@ struct InspectorPromptSection: View {
             if model.livingWorld.isEnabled {
                 InspectorWorldSection(world: model.workspace.world, isKeyboardUp: isSheet && isKeyboardUp)
             }
+            if let defaults = model.workspace.cardsDefaultInstructions {
+                InspectorCardsSection(
+                    controls: model.cards, defaultInstructions: defaults, isKeyboardUp: isSheet && isKeyboardUp
+                )
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .task(watchKeyboard)

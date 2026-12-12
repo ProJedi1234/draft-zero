@@ -6,5 +6,13 @@ nonisolated struct StoryFeatures: Codable, Sendable, Hashable {
         var pacing: String
     }
 
+    struct Cards: Codable, Sendable, Hashable {
+        static let instructionsLimit = 2000
+
+        var enabled: Bool
+        var instructions: String
+    }
+
     var world: World?
+    var cards: Cards?
 }

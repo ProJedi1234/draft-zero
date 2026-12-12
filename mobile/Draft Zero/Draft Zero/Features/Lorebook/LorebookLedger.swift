@@ -51,8 +51,9 @@ nonisolated struct LorebookLedger: Sendable, Equatable {
         return removed
     }
 
-    /// Puts back a row whose delete failed.
+    /// Clears an unresolved local delete while preserving a confirmed one.
     mutating func cancelDelete(_ id: String, restoring entry: LorebookEntry?) {
+        guard let tombstone = tombstones[id], tombstone.version == nil else { return }
         tombstones[id] = nil
         if let entry { adopt(entry) }
     }
