@@ -36,6 +36,10 @@ import {
   prepareModuleRuntime,
   type ModuleRuntime,
 } from "@/lib/generation/engine/runtime"
+import {
+  publicationRefusal,
+  startTurnTrace,
+} from "@/lib/generation/engine/trace"
 import { createTurnSpend, type TurnSpend } from "@/lib/generation/engine/usage"
 import { runEngineTurn } from "@/lib/generation/engine/turn"
 import {
@@ -481,6 +485,13 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   let runtime: ModuleRuntime | undefined
   let publish = true
   const spend = opts.agent ? createTurnSpend() : undefined
+  const trace = opts.agent
+    ? startTurnTrace({
+        storyId: run.storyId,
+        runId: run.runId,
+        requestKind: run.requestKind,
+      })
+    : undefined
   const write = async (direction?: string) => {
     signal.throwIfAborted()
     const result = await streamNarration(
@@ -511,6 +522,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
           : undefined,
       })
       signal.throwIfAborted()
+      trace?.prepared(prepared.modules, prepared.issues)
       for (const issue of prepared.issues) {
         console.warn(
           "[engine] module preparation",
@@ -545,7 +557,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
           maxPromptChars: limits.maxPromptChars,
           skillIndex: runtime.index(),
         }),
-        tools: runtime.tools,
+        tools: trace ? trace.tools(runtime.tools) : runtime.tools,
         signal,
         round: createAgentRound({
           storyId: run.storyId,
@@ -605,14 +617,26 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         note.kind
       )
     }
+    const settled = signal.aborted ? "aborted" : status
     await finishRun(
       run,
-      signal.aborted ? "aborted" : status,
+      settled,
       error,
       opts.agent ? run.runId : undefined,
       state?.commit,
       publish
     )
+    trace?.finish({
+      status: run.end?.status ?? settled,
+      ledger: spend?.calls() ?? [],
+      diagnostics: runtime?.diagnostics() ?? [],
+      blocked: publicationRefusal({
+        publish,
+        loopError: error,
+        settled,
+        endError: run.end?.error ?? null,
+      }),
+    })
   }
 }
 
