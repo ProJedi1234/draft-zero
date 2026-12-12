@@ -123,6 +123,28 @@ export const stories = pgTable("stories", {
   updatedAt: text("updated_at").notNull(),
 })
 
+/**
+ * Story modules, one row per installed module. `manifest_json` is the validated
+ * manifest (lib/generation/engine/modules/manifest.ts), stored whole so a
+ * module reads back exactly as installed; `module_id` and `version` copy it
+ * for the key and listings. Not journaled: module changes are not undoable.
+ */
+export const storyModules = pgTable(
+  "story_modules",
+  {
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    moduleId: text("module_id").notNull(),
+    version: text("version").notNull(),
+    manifestJson: text("manifest_json").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    installedAt: text("installed_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.storyId, table.moduleId] })]
+)
+
 // Survives process restarts and undo, so replaying an engine start cannot
 // publish a second passage or spend a second round of provider calls.
 export const engineTurns = pgTable(
