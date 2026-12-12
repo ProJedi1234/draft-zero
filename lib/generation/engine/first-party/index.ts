@@ -1,5 +1,9 @@
 import "server-only"
 
+import { eq } from "drizzle-orm"
+import { stories } from "@/lib/db/schema"
+import { scheduleAtmosphere } from "@/lib/generation/atmosphere"
+import { parseStoryFeatures } from "@/lib/world/features"
 import type { DrizzleTx } from "@/lib/db/client"
 import { EngineStateConflict } from "../state"
 import type { EngineTool } from "../turn"
@@ -32,6 +36,7 @@ export async function prepareFirstPartyTurn(
   const fallback = new Map<Group, string>()
   const announcements: (() => void)[] = []
   let checking = false
+  let scheduleTint: (() => void) | undefined
 
   async function prepare<T>(group: Group, load: () => Promise<T>) {
     try {
@@ -164,15 +169,26 @@ export async function prepareFirstPartyTurn(
             "Living World changed before its dependent module effects could commit."
           )
       }
+      if (!atmosphere || fallback.has("atmosphere")) {
+        const [story] = await tx
+          .select({ auto: stories.tintAuto, features: stories.featuresJson })
+          .from(stories)
+          .where(eq(stories.id, storyId))
+        if (story?.auto) {
+          scheduleTint = parseStoryFeatures(story.features).engine?.enabled
+            ? () => scheduleAtmosphereFallback(storyId, anchor.entryId)
+            : () => scheduleAtmosphere(storyId)
+        }
+      }
     },
-    published(entryId: string) {
+    published() {
       for (const announce of announcements) announce()
       for (const [group, reason] of fallback)
         console.warn("[engine] first-party fallback", runId, group, reason)
       // Recheck unowned features at publication: the writer can enable them during narration.
       if (!atmosphere || fallback.has("atmosphere")) {
         if (checking) announceAtmosphere(storyId, "failed")
-        scheduleAtmosphereFallback(storyId, entryId)
+        scheduleTint?.()
       }
       return { scheduleCardsWorld: !cardsWorld || fallback.has("cardsWorld") }
     },

@@ -75,10 +75,21 @@ test("checks count on the active take and manual tint survives its history", asy
 
   const first = await publishTint("The bay held its breath.", "lagoon")
   expect(await prepareAtmosphere(storyId)).toBeNull()
-  await publishTint(
-    "The coals burned through the night.",
-    "ember",
-    first.variantGroupId
+  await db.transaction(
+    async (tx) => {
+      const [before] = await listStoryRecords({ storyId, tx })
+      expect(before?.row.tintHue).toBe(200)
+      await publishTint(
+        "The coals burned through the night.",
+        "ember",
+        first.variantGroupId
+      )
+      expect(await listStoryRecords({ storyId, tx })).toEqual([before!])
+      const [after] = await listStoryRecords({ storyId })
+      expect(after?.version).not.toBe(before?.version)
+      expect(after?.row.tintHue).toBe(25)
+    },
+    { isolationLevel: "repeatable read" }
   )
   expect((await getStory(storyId))?.tintHue).toBe(25)
   expect((await listStoryRecords({ storyId }))[0]?.row.tintHue).toBe(25)
