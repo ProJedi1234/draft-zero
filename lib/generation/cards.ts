@@ -26,7 +26,10 @@ import {
   CARDS_SYSTEM_PROMPT,
   renderCardsRequest,
 } from "@/lib/generation/cards-prompt"
-import { validateCardOps } from "@/lib/generation/cards-validation"
+import {
+  validateCardOps,
+  type CardChange,
+} from "@/lib/generation/cards-validation"
 import { resolveKeyForModel } from "@/lib/generation/key"
 import { completeOnce, mapOpenRouterError } from "@/lib/generation/openrouter"
 import type { SummaryIo } from "@/lib/generation/summarize"
@@ -40,7 +43,7 @@ import {
 } from "@/lib/services/commit"
 import type { LorebookEntryRecord } from "@/lib/store/records"
 import { liveEntries } from "@/lib/story/liveness"
-import type { AppSettings } from "@/lib/types"
+import type { AppSettings, LorebookEntry } from "@/lib/types"
 import { parseStoryFeatures } from "@/lib/world/features"
 
 export interface CardsIo {
@@ -76,14 +79,12 @@ const storyColumns = {
 }
 type CardStory = Pick<typeof stories.$inferSelect, keyof typeof storyColumns>
 
-async function readSettings(tx: DrizzleTx): Promise<AppSettings> {
+export async function readCardsSettings(tx: DrizzleTx): Promise<AppSettings> {
   const [row] = await tx.select().from(appSettings).where(eq(appSettings.id, 1))
   return row ? toAppSettings(row) : getAppSettings()
 }
 
 async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
-  const features = parseStoryFeatures(story.featuresJson)
-  if (!features.cards?.enabled) return null
   const live = and(
     eq(storyEntries.storyId, story.id),
     eq(storyEntries.isActive, true),
@@ -104,6 +105,25 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
     )
   if (!entry) return null
 
+  const inputs = await readCardPassInputs(tx, story, entry.position)
+  if (!inputs) return null
+  const plan = buildCardsRequest(inputs.request)
+  return plan ? { ...inputs, entry, plan } : null
+}
+
+/** Read through the anchor for legacy passes, or just before it for a new take. */
+export async function readCardPassInputs(
+  tx: DrizzleTx,
+  story: CardStory,
+  throughPosition: number
+) {
+  const features = parseStoryFeatures(story.featuresJson)
+  if (!features.cards?.enabled) return null
+  const live = and(
+    eq(storyEntries.storyId, story.id),
+    eq(storyEntries.isActive, true),
+    isNull(storyEntries.deletedAt)
+  )
   const passes = await tx
     .select({
       position: storyEntries.position,
@@ -115,14 +135,12 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
       and(
         live,
         eq(lorePasses.storyId, story.id),
-        lte(storyEntries.position, entry.position)
+        lte(storyEntries.position, throughPosition)
       )
     )
     .orderBy(desc(storyEntries.position))
   const since = story.cardsSincePosition
   const readThrough = Math.max(since ?? -1, passes[0]?.position ?? -1)
-  if (readThrough >= entry.position) return null
-
   const context = await tx
     .select(passageColumns)
     .from(storyEntries)
@@ -136,7 +154,7 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
       and(
         live,
         gt(storyEntries.position, readThrough),
-        lte(storyEntries.position, entry.position)
+        lte(storyEntries.position, throughPosition)
       )
     )
     .orderBy(asc(storyEntries.position))
@@ -146,9 +164,9 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
     .from(loreDismissals)
     .where(eq(loreDismissals.storyId, story.id))
     .orderBy(asc(loreDismissals.id))
-  const settings = await readSettings(tx)
+  const settings = await readCardsSettings(tx)
   const prefix = lore.entries.filter(
-    (anchor) => anchor.position <= entry.position
+    (anchor) => anchor.position <= throughPosition
   )
   const cards = foldCards(lore.rows, lore.revisions, prefix, lore.storyVersion)
   const dismissals = dismissalRows.map((row) => ({
@@ -156,7 +174,7 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
     keys: parseKeys(row.keysJson),
   }))
   const instructions = features.cards.instructions
-  const plan = buildCardsRequest({
+  const request = {
     entries: [...context.reverse(), ...passages],
     readThrough,
     instructions: instructions.trim()
@@ -171,14 +189,12 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
       )
     ),
     settings: settings.cards,
-  })
-  if (!plan) return null
+  }
   return {
-    entry,
     since,
     lore,
     prefix,
-    plan,
+    request,
     cards,
     dismissals,
     settings,
@@ -186,7 +202,7 @@ async function readCardPass(tx: DrizzleTx, story: CardStory, entryId: string) {
   }
 }
 
-function newestRevisions(
+export function newestRevisions(
   revisions: Awaited<ReturnType<typeof readCards>>["revisions"],
   anchors: Awaited<ReturnType<typeof readCards>>["entries"]
 ): Map<string, number> {
@@ -238,6 +254,117 @@ async function loadLiveCards(storyId: string, entryId: string) {
   })
 }
 
+export function autoCardDefaults(
+  category: LorebookEntry["category"],
+  worldEnabled: boolean
+) {
+  return {
+    category,
+    origin: "auto" as const,
+    autoUpdate: true,
+    wholeWord: true,
+    priority: 40,
+    enabled: true,
+    alwaysActive: false,
+    npc: category === "character" && worldEnabled,
+  }
+}
+
+export async function commitCardPass(
+  tx: DrizzleTx,
+  {
+    storyId,
+    entryId,
+    changes,
+    candidates,
+    loreRows,
+    worldEnabled,
+    newCardIds,
+  }: {
+    storyId: string
+    entryId: string
+    changes: readonly CardChange[]
+    candidates: readonly string[]
+    loreRows: readonly LorebookEntry[]
+    worldEnabled: boolean
+    newCardIds?: ReadonlyMap<string, string>
+  }
+): Promise<LorebookEntryRecord[]> {
+  // A writer card can have a newer clock than its story until its first revision.
+  const revising = new Set(
+    changes.flatMap(({ op }) => (op.type === "update" ? [op.loreEntryId] : []))
+  )
+  let floor = Date.now()
+  for (const row of loreRows) {
+    if (revising.has(row.id))
+      floor = Math.max(floor, Date.parse(row.updatedAt) + 1)
+  }
+  const now = new Date(floor).toISOString()
+  const [{ version }] = await tx
+    .update(stories)
+    .set({ updatedAt: storyVersionBump(now) })
+    .where(eq(stories.id, storyId))
+    .returning({ version: stories.updatedAt })
+
+  const creates: (typeof lorebookEntries.$inferInsert)[] = []
+  const revisions: (typeof loreRevisions.$inferInsert)[] = []
+  for (const { op, entryId: anchor, name, keys, content } of changes) {
+    const snapshot = {
+      storyId,
+      name,
+      keysJson: JSON.stringify(keys),
+      content,
+      createdAt: version,
+    }
+    if (op.type === "create") {
+      creates.push({
+        ...snapshot,
+        id: newCardIds?.get(normalizeCardName(name)) ?? crypto.randomUUID(),
+        anchorEntryId: anchor,
+        ...autoCardDefaults(op.category, worldEnabled),
+        updatedAt: version,
+      })
+    } else {
+      revisions.push({
+        ...snapshot,
+        id: crypto.randomUUID(),
+        loreEntryId: op.loreEntryId,
+        entryId: anchor,
+      })
+    }
+  }
+
+  if (creates.length) await tx.insert(lorebookEntries).values(creates)
+  if (revisions.length) {
+    await tx.insert(loreRevisions).values(revisions)
+    await tx
+      .update(lorebookEntries)
+      .set({ updatedAt: version })
+      .where(
+        inArray(
+          lorebookEntries.id,
+          revisions.map(({ loreEntryId }) => loreEntryId)
+        )
+      )
+  }
+  await tx.insert(lorePasses).values({
+    id: crypto.randomUUID(),
+    storyId,
+    entryId,
+    candidatesJson: JSON.stringify(candidates),
+    createdAt: version,
+  })
+
+  const touched = new Set([
+    ...creates.map(({ id }) => id),
+    ...revisions.map(({ loreEntryId }) => loreEntryId),
+  ])
+  if (!touched.size) return []
+  return (await readCards(tx, storyId)).cards.filter(({ id }) =>
+    touched.has(id)
+  )
+}
+
 function requestHash(request: string): string {
   return createHash("sha256").update(request).digest("hex")
 }
@@ -274,90 +401,14 @@ export const liveCardsIo: CardsIo = {
         pass.dismissals,
         newestRevisions(pass.lore.revisions, pass.lore.entries)
       )
-      // A writer card can have a newer clock than its story until its first revision.
-      const revising = new Set(
-        changes.flatMap(({ op }) =>
-          op.type === "update" ? [op.loreEntryId] : []
-        )
-      )
-      let floor = Date.now()
-      for (const row of pass.lore.rows) {
-        if (revising.has(row.id))
-          floor = Math.max(floor, Date.parse(row.updatedAt) + 1)
-      }
-      const now = new Date(floor).toISOString()
-      const [{ version }] = await tx
-        .update(stories)
-        .set({ updatedAt: storyVersionBump(now) })
-        .where(eq(stories.id, storyId))
-        .returning({ version: stories.updatedAt })
-
-      const creates: (typeof lorebookEntries.$inferInsert)[] = []
-      const revisions: (typeof loreRevisions.$inferInsert)[] = []
-      for (const { op, entryId: anchor, name, keys, content } of changes) {
-        const snapshot = {
-          storyId,
-          name,
-          keysJson: JSON.stringify(keys),
-          content,
-          createdAt: version,
-        }
-        if (op.type === "create") {
-          creates.push({
-            ...snapshot,
-            id: crypto.randomUUID(),
-            anchorEntryId: anchor,
-            category: op.category,
-            origin: "auto",
-            autoUpdate: true,
-            wholeWord: true,
-            priority: 40,
-            enabled: true,
-            alwaysActive: false,
-            npc:
-              op.category === "character" &&
-              pass.features.world?.enabled === true,
-            updatedAt: version,
-          })
-        } else {
-          revisions.push({
-            ...snapshot,
-            id: crypto.randomUUID(),
-            loreEntryId: op.loreEntryId,
-            entryId: anchor,
-          })
-        }
-      }
-
-      if (creates.length) await tx.insert(lorebookEntries).values(creates)
-      if (revisions.length) {
-        await tx.insert(loreRevisions).values(revisions)
-        await tx
-          .update(lorebookEntries)
-          .set({ updatedAt: version })
-          .where(
-            inArray(
-              lorebookEntries.id,
-              revisions.map(({ loreEntryId }) => loreEntryId)
-            )
-          )
-      }
-      await tx.insert(lorePasses).values({
-        id: crypto.randomUUID(),
+      return commitCardPass(tx, {
         storyId,
         entryId,
-        candidatesJson: JSON.stringify(pass.plan.request.candidates),
-        createdAt: version,
+        changes,
+        candidates: pass.plan.request.candidates,
+        loreRows: pass.lore.rows,
+        worldEnabled: pass.features.world?.enabled === true,
       })
-
-      const touched = new Set([
-        ...creates.map(({ id }) => id),
-        ...revisions.map(({ loreEntryId }) => loreEntryId),
-      ])
-      if (!touched.size) return []
-      return (await readCards(tx, storyId)).cards.filter(({ id }) =>
-        touched.has(id)
-      )
     })
   },
   announce: publishLorebookUpsert,
@@ -383,12 +434,16 @@ export function resetCardsBreaker(): void {
   registry.epoch++
 }
 
+export function cardsBreakerTripped(storyId: string): boolean {
+  return registry.tripped.has(storyId)
+}
+
 export async function runCardsStep(
   storyId: string,
   entryId: string,
   io: CardsIo
 ): Promise<"stale" | void> {
-  if (registry.tripped.has(storyId)) return
+  if (cardsBreakerTripped(storyId)) return
   const data = await io.load(storyId, entryId)
   if (!data) return
   const { cards, summarizer } = data.settings

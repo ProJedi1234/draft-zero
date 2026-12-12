@@ -4,7 +4,7 @@ import { parseJsonResponse } from "@/lib/generation/json-response"
 
 import { eq } from "drizzle-orm"
 
-import { getDb } from "@/lib/db/client"
+import { getDb, type DrizzleTx } from "@/lib/db/client"
 import { getAppSettings, getStoryFull } from "@/lib/db/queries"
 import { stories, worldPatches } from "@/lib/db/schema"
 import { readWorldData } from "@/lib/db/world"
@@ -20,11 +20,91 @@ import {
 } from "@/lib/generation/world-prompt"
 import { publishWorldChange } from "@/lib/services/commit"
 import { worldPassOutput, type WorldOp } from "@/lib/services/world.schema"
-import type { Story } from "@/lib/types"
+import type { LorebookEntry, Story } from "@/lib/types"
 import { parseStoryFeatures } from "@/lib/world/features"
-import { foldWorld, isNpc, worldPrefix } from "@/lib/world/fold"
+import {
+  foldWorld,
+  isNpc,
+  worldPrefix,
+  type WorldPatch,
+} from "@/lib/world/fold"
 
 export const WORLD_NPCS_MAX = 8
+
+export function presentWorldNpcs<
+  T extends Pick<
+    LorebookEntry,
+    "id" | "npc" | "category" | "enabled" | "priority" | "wholeWord" | "keys"
+  >,
+>(
+  lore: readonly T[],
+  playerTurn: string,
+  passage: string,
+  tieBreak: (a: T, b: T) => number = (a, b) => a.id.localeCompare(b.id)
+): T[] {
+  const text = `${playerTurn}\n${passage}`.toLowerCase()
+  return lore
+    .filter(
+      (entry) =>
+        isNpc(entry) && entry.enabled && firstMatchingKey(entry, text) !== null
+    )
+    .sort((a, b) => b.priority - a.priority || tieBreak(a, b))
+    .slice(0, WORLD_NPCS_MAX)
+}
+
+export function worldClockInitialized(patches: readonly WorldPatch[]): boolean {
+  return patches.some((patch) =>
+    patch.ops.some(
+      (op) => op.type === "set-clock" || op.type === "advance-clock"
+    )
+  )
+}
+
+export function worldOps(
+  answer: ReturnType<typeof worldPassOutput.parse>,
+  clockInitialized: boolean
+): WorldOp[] {
+  const ops: WorldOp[] = [
+    clockInitialized
+      ? { type: "advance-clock", minutes: answer.minutesElapsed }
+      : { type: "set-clock", minutes: answer.minuteOfDay ?? 480 },
+  ]
+  for (const npc of answer.npcs) {
+    ops.push({
+      type: "set-mind",
+      loreEntryId: npc.loreEntryId,
+      mind: npc.mind,
+    })
+    for (const memory of npc.memories)
+      ops.push({
+        type: "add-memory",
+        loreEntryId: npc.loreEntryId,
+        memory: { id: crypto.randomUUID(), ...memory },
+      })
+  }
+  return ops
+}
+
+export async function commitWorldPatch(
+  tx: DrizzleTx,
+  storyId: string,
+  entryId: string,
+  ops: readonly WorldOp[]
+): Promise<boolean> {
+  const inserted = await tx
+    .insert(worldPatches)
+    .values({
+      id: crypto.randomUUID(),
+      storyId,
+      entryId,
+      source: "world",
+      opsJson: JSON.stringify(ops),
+      createdAt: new Date().toISOString(),
+    })
+    .onConflictDoNothing()
+    .returning({ id: worldPatches.id })
+  return inserted.length > 0
+}
 
 export interface WorldIo {
   getStory(storyId: string): Promise<Story | null>
@@ -81,19 +161,7 @@ export const liveWorldIo: WorldIo = {
         revision
       )
         return "stale"
-      const inserted = await tx
-        .insert(worldPatches)
-        .values({
-          id: crypto.randomUUID(),
-          storyId,
-          entryId,
-          source: "world",
-          opsJson: JSON.stringify(ops),
-          createdAt: new Date().toISOString(),
-        })
-        .onConflictDoNothing()
-        .returning({ id: worldPatches.id })
-      return inserted.length > 0
+      return commitWorldPatch(tx, storyId, entryId, ops)
     })
   },
   announce: publishWorldChange,
@@ -110,6 +178,10 @@ const registry = (globalWorld.__draftZeroWorld ??= {
   tripped: new Set(),
 })
 
+export function worldBreakerTripped(storyId: string): boolean {
+  return registry.tripped.has(storyId)
+}
+
 export interface WorldWork {
   pending: Set<string>
   attempted: Set<string>
@@ -124,7 +196,7 @@ export async function runWorldStep(
   io: WorldIo
 ): Promise<void> {
   try {
-    if (registry.tripped.has(storyId)) {
+    if (worldBreakerTripped(storyId)) {
       work.pending.clear()
       return
     }
@@ -217,14 +289,7 @@ async function worldOnce(
   const passage = story.entries[passageIndex]
   const previous = story.entries[passageIndex - 1]
   const playerTurn = previous?.source === "user" ? previous.text : ""
-  const text = `${playerTurn}\n${passage.text}`.toLowerCase()
-  const present = data.lore
-    .filter(
-      (entry) =>
-        isNpc(entry) && entry.enabled && firstMatchingKey(entry, text) !== null
-    )
-    .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
-    .slice(0, WORLD_NPCS_MAX)
+  const present = presentWorldNpcs(data.lore, playerTurn, passage.text)
   // Only the prefix belongs in this passage's input if another turn landed meanwhile.
   const prefix = worldPrefix(
     data.entries,
@@ -232,11 +297,7 @@ async function worldOnce(
     passage.position ?? Infinity
   )
   const state = foldWorld(storyId, prefix.entries, data.lore, prefix.patches)
-  const clockInitialized = prefix.patches.some((patch) =>
-    patch.ops.some(
-      (op) => op.type === "set-clock" || op.type === "advance-clock"
-    )
-  )
+  const clockInitialized = worldClockInitialized(prefix.patches)
   const { summarizer } = await io.settings()
   const modelId = summarizer.modelId ?? DEFAULT_SUMMARIZER_MODEL_ID
   const key = io.apiKey(modelId)
@@ -287,25 +348,12 @@ async function worldOnce(
       answer.npcs.some((npc) => !ids.has(npc.loreEntryId))
     )
       throw new Error("Invalid world answer.")
-    const ops: WorldOp[] = [
-      clockInitialized
-        ? { type: "advance-clock", minutes: answer.minutesElapsed }
-        : { type: "set-clock", minutes: answer.minuteOfDay ?? 480 },
-    ]
-    for (const npc of answer.npcs) {
-      ops.push({
-        type: "set-mind",
-        loreEntryId: npc.loreEntryId,
-        mind: npc.mind,
-      })
-      for (const memory of npc.memories)
-        ops.push({
-          type: "add-memory",
-          loreEntryId: npc.loreEntryId,
-          memory: { id: crypto.randomUUID(), ...memory },
-        })
-    }
-    const stored = await io.store(storyId, entryId, ops, prefix.revision)
+    const stored = await io.store(
+      storyId,
+      entryId,
+      worldOps(answer, clockInitialized),
+      prefix.revision
+    )
     if (stored === true) io.announce(storyId)
     status = "ok"
     registry.failures.delete(storyId)

@@ -12,7 +12,7 @@ const MAX_CALLS_PER_ROUND = 4
 const MAX_AGENT_TEXT = 4_096
 const MAX_ARGUMENTS = 8_192
 const MAX_DIRECTION = 2_000
-const MAX_TOOL_RESULT = 16_384
+export const MAX_PASSAGE_FEEDBACK = 16_384
 
 const writeTool: AgentTool = {
   type: "function",
@@ -170,7 +170,7 @@ export async function runEngineTurn({
             )
           } else {
             written = await writePassage(direction?.trim() || undefined)
-            content = limitText(written, MAX_TOOL_RESULT)
+            content = limitText(written, MAX_PASSAGE_FEEDBACK)
           }
         } else if (handler) {
           try {
@@ -181,7 +181,7 @@ export async function runEngineTurn({
                 passage,
                 callId: call.id,
               }),
-              MAX_TOOL_RESULT
+              MAX_PASSAGE_FEEDBACK
             )
           } catch (error) {
             signal.throwIfAborted()
