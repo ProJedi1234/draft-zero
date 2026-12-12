@@ -211,6 +211,25 @@ test("the catalog snapshots descriptors, so later edits cannot widen a grant", a
   expect(
     catalog.get("shop")!.tools![0].parameters.properties
   ).not.toHaveProperty("price")
+  const meta = { owner: "module" }
+  createSkillCatalog([{ ...shop(), meta } as SkillDescriptor])
+  expect(Object.isFrozen(meta)).toBe(false)
+  expect(() =>
+    createSkillCatalog([
+      shop({
+        tools: [
+          buyTool({
+            parameters: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+              default: () => 1,
+            },
+          }),
+        ],
+      }),
+    ])
+  ).toThrow(SkillCatalogError)
 })
 
 test("a call cancelled before its handler starts never enters it", async () => {

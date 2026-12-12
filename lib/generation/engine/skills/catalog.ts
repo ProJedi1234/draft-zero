@@ -126,21 +126,43 @@ export function createSkillCatalog(
   return Object.freeze({ skills, get: (id: string) => byId.get(id) })
 }
 
-/** Copies and freezes descriptor data, so later edits cannot change grants or schemas. */
+/** Copies declared fields into frozen objects the catalog owns, so later edits cannot change grants or schemas. */
 function snapshot(skill: SkillDescriptor): SkillDescriptor {
   return deepFreeze({
-    ...skill,
+    id: skill.id,
+    name: skill.name,
+    summary: skill.summary,
     tags: skill.tags && [...skill.tags],
     permissions: skill.permissions && [...skill.permissions],
-    references: skill.references?.map((reference) => ({ ...reference })),
+    instructions: skill.instructions,
+    references: skill.references?.map(({ name, title, load }) => ({
+      name,
+      title,
+      load,
+    })),
     tools: skill.tools?.map((tool) => ({
-      ...tool,
+      name: tool.name,
+      description: tool.description,
       stages: [...tool.stages],
+      parameters: cloneSchema(skill.id, tool),
       permissions: tool.permissions && [...tool.permissions],
-      limits: tool.limits && { ...tool.limits },
-      parameters: structuredClone(tool.parameters),
+      limits: tool.limits && {
+        maxCalls: tool.limits.maxCalls,
+        timeoutMs: tool.limits.timeoutMs,
+      },
+      execute: tool.execute,
     })),
   })
+}
+
+function cloneSchema(skillId: string, tool: SkillToolDescriptor) {
+  try {
+    return structuredClone(tool.parameters)
+  } catch {
+    throw new SkillCatalogError(
+      `Skill ${JSON.stringify(skillId)}: tool ${tool.name}: parameters must be plain JSON`
+    )
+  }
 }
 
 function deepFreeze<T>(value: T): T {
