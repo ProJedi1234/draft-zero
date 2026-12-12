@@ -29,6 +29,7 @@ import {
   EngineStateConflict,
   type EngineStateRun,
 } from "@/lib/generation/engine/state"
+import { openScriptHost } from "@/lib/generation/engine/sandbox"
 import { RequiredOperationError } from "@/lib/generation/engine/types"
 import type { ModuleResolution } from "@/lib/generation/engine/modules/resolve"
 import {
@@ -498,7 +499,18 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   try {
     if (opts.agent) {
       signal.throwIfAborted()
-      const prepared = prepareModuleRuntime({ resolution: opts.agent.modules })
+      const { modules } = opts.agent
+      const prepared = prepareModuleRuntime({
+        resolution: modules,
+        scripts: modules.active.some((m) => m.scripts.length > 0)
+          ? await openScriptHost({
+              seed: run.runId,
+              clock: Date.now(),
+              signal,
+            })
+          : undefined,
+      })
+      signal.throwIfAborted()
       for (const issue of prepared.issues) {
         console.warn(
           "[engine] module preparation",
