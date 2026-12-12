@@ -8,6 +8,7 @@ import {
   prepareModuleRuntime,
   type ScriptHost,
 } from "../runtime"
+import { ToolTimeout } from "../runtime/builtins"
 import { createStateOverlay } from "../state/overlay"
 import { RequiredOperationError } from "../types"
 import {
@@ -171,6 +172,13 @@ test("stops runaway time, memory, and recursion", async () => {
     "The script ran out of time."
   )
   expect(performance.now() - started).toBeLessThan(1_000)
+  // Timeouts are a kind of their own, so tool outcomes can say so.
+  expect(
+    await run(host, `function run() { for (;;) {} }`).catch((e) => e)
+  ).toBeInstanceOf(ToolTimeout)
+  expect(
+    await run(host, `function run() { throw new Error("no") }`).catch((e) => e)
+  ).not.toBeInstanceOf(ToolTimeout)
 
   const small = await sandbox({
     timeoutMs: 5_000,

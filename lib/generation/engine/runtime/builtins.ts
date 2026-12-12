@@ -15,6 +15,9 @@ import type { EngineStage } from "../turn"
 /** A declined operation. The call's staged effects are discarded and the agent sees the message. */
 export class BuiltinRefusal extends Error {}
 
+/** A refusal because the handler ran out of time. */
+export class ToolTimeout extends BuiltinRefusal {}
+
 export interface BuiltinContext<C> {
   moduleId: string
   manifest: ModuleManifest

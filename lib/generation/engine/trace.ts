@@ -6,7 +6,7 @@
 // never keeps prompts, prose, tool arguments, tool results, or their error text. A restart
 // clears it; the ledger and committed effects are the durable record.
 import type { RuntimeDiagnostic, RuntimeIssue } from "./runtime/types"
-import type { EngineStage, EngineTool } from "./turn"
+import type { EngineStage, EngineTool, ToolFailure } from "./turn"
 
 const TURNS_PER_STORY = 8
 const MAX_STORIES = 64
@@ -18,8 +18,11 @@ export interface TracedCall {
   tool: string
   stage: EngineStage
   ms: number
-  /** `error` when the handler answered `{"error": …}`, `threw` when it threw. */
-  outcome: "ok" | "error" | "threw"
+  /**
+   * How the tool reported the call: `invalid` arguments, `refused`, or
+   * `timeout`. `threw` when it threw. Never inferred from the result text.
+   */
+  outcome: "ok" | ToolFailure | "threw"
 }
 
 export interface TurnTrace {
@@ -97,6 +100,7 @@ export function startTurnTrace(input: {
           ...tool,
           async execute(args, context) {
             const started = performance.now()
+            let failure: ToolFailure | undefined
             const done = (outcome: TracedCall["outcome"]) =>
               record({
                 tool: tool.definition.function.name,
@@ -105,8 +109,14 @@ export function startTurnTrace(input: {
                 outcome,
               })
             try {
-              const result = await tool.execute(args, context)
-              done(isToolError(result) ? "error" : "ok")
+              const result = await tool.execute(args, {
+                ...context,
+                failed(kind) {
+                  failure ??= kind
+                  context.failed?.(kind)
+                },
+              })
+              done(failure ?? "ok")
               return result
             } catch (cause) {
               done("threw")
@@ -149,16 +159,6 @@ export function publicationRefusal(input: {
   if (!input.publish) return input.loopError
   const echoed = input.settled === "error" ? input.loopError : null
   return input.endError !== echoed ? input.endError : null
-}
-
-/** The runtime's refusal shape. The text is not kept. */
-export function isToolError(result: string): boolean {
-  if (!result.startsWith('{"error"')) return false
-  try {
-    return typeof (JSON.parse(result) as { error?: unknown }).error === "string"
-  } catch {
-    return false
-  }
 }
 
 function clipIssue(issue: RuntimeIssue): RuntimeIssue {

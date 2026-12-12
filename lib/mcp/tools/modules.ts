@@ -2,7 +2,8 @@
 //
 // Writes go through the validated module service, which locks the story,
 // refuses during a run, checks dependencies, and publishes sync. Reads and
-// dry runs never write and never call a model.
+// dry runs never write and never call a model. Reads bind scripts as a live
+// turn would without running them; a dry run runs them only on request.
 import { z } from "zod"
 
 import {
@@ -13,6 +14,7 @@ import {
 import {
   dryRunModuleTurn,
   inspectStoryModules,
+  openInspectionScripts,
   passagesForRuns,
   readPassageTurn,
   readStoryEngineState,
@@ -71,6 +73,11 @@ const cell = z.object({
   preview: z.string().optional(),
 })
 const loose = z.record(z.string(), z.unknown())
+const scriptsField = z
+  .enum(["quickjs", "off", "unavailable"])
+  .describe(
+    "Whether this server runs module scripts. off: STORY_MODULE_SCRIPTS is not quickjs. unavailable: the sandbox failed to start. Script tools and hooks bind only under quickjs."
+  )
 
 function unwrap<T>(result: ServiceResult<T>, hint = ""): T {
   if (!result.ok)
@@ -141,6 +148,7 @@ const modulesInput = z.object({
 const modulesOutput = z.object({
   storyId: z.string(),
   engineEnabled: z.boolean(),
+  scripts: scriptsField,
   bound: z
     .array(z.string())
     .describe(
@@ -173,13 +181,20 @@ export const registerModules: RegisterTool = (server) => {
       outputSchema: modulesOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async (args) =>
+    async (args, ctx) =>
       runTool("modules", async () => {
-        const overview = unwrap(await inspectStoryModules(args.storyId))
+        const scripts = await openInspectionScripts({
+          run: false,
+          signal: ctx.mcpReq.signal,
+        })
+        const overview = unwrap(
+          await inspectStoryModules(args.storyId, scripts.host)
+        )
         const { engineEnabled, bound, records, turnBlocked } = overview
         const base = {
           storyId: args.storyId,
           engineEnabled,
+          scripts: scripts.availability,
           bound: bound.slice(0, MAX_MODULES),
           turnBlocked: turnBlocked && clipText(turnBlocked),
         }
@@ -336,6 +351,7 @@ const engineStateInput = z.object({
 
 const engineStateOutput = z.object({
   storyId: z.string(),
+  scripts: scriptsField,
   bound: z.array(z.string()),
   cells: z
     .array(cell)
@@ -362,9 +378,15 @@ export const registerEngineState: RegisterTool = (server) => {
       outputSchema: engineStateOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async (args) =>
+    async (args, ctx) =>
       runTool("engine_state", async () => {
-        const state = unwrap(await readStoryEngineState(args.storyId))
+        const scripts = await openInspectionScripts({
+          run: false,
+          signal: ctx.mcpReq.signal,
+        })
+        const state = unwrap(
+          await readStoryEngineState(args.storyId, scripts.host)
+        )
         const traces = recentTurnTraces(args.storyId)
         const passages = await passagesForRuns(
           args.storyId,
@@ -395,6 +417,7 @@ export const registerEngineState: RegisterTool = (server) => {
           ),
           {
             storyId: args.storyId,
+            scripts: scripts.availability,
             bound: state.modules.slice(0, MAX_MODULES),
             cells,
             totalCells: state.cells.length,
@@ -443,11 +466,18 @@ const testInput = z.object({
     .describe(
       "Narration to simulate. Runs turn.beforeWrite and turn.afterWrite hooks around it. No model is called."
     ),
+  runScripts: z
+    .boolean()
+    .optional()
+    .describe(
+      "Run script tools and hooks in the sandbox. Refused unless the server runs scripts. Without it, they bind but answer that scripts did not run."
+    ),
 })
 
 const testOutput = z.object({
   storyId: z.string(),
   valid: z.boolean(),
+  scripts: scriptsField.optional(),
   problems: z.array(z.string()).optional(),
   report: loose.optional(),
 })
@@ -458,7 +488,7 @@ export const registerTestModule: RegisterTool = (server) => {
     {
       title: "Dry-run modules",
       description:
-        "Validate a candidate manifest with every problem listed, then run one simulated turn: bindings, hooks, the given tool calls, and a narration you supply. Reports results, hook diagnostics, readiness and state changes. Calls no model, runs no scripts, and writes nothing.",
+        "Validate a candidate manifest with every problem listed, then run one simulated turn: bindings, hooks, the given tool calls, and a narration you supply. Reports results, hook diagnostics, readiness and state changes. Calls no model and writes nothing. Runs module scripts only with runScripts.",
       inputSchema: testInput,
       outputSchema: testOutput,
       annotations: {
@@ -467,7 +497,7 @@ export const registerTestModule: RegisterTool = (server) => {
         openWorldHint: false,
       },
     },
-    async (args) =>
+    async (args, ctx) =>
       runTool("test_module", async () => {
         let candidate: ModuleManifest | undefined
         if (args.manifest !== undefined) {
@@ -483,12 +513,25 @@ export const registerTestModule: RegisterTool = (server) => {
             )
           candidate = checked.manifest
         }
+        const signal = ctx.mcpReq.signal
+        const scripts = await openInspectionScripts({
+          run: args.runScripts === true,
+          signal,
+        })
+        if (args.runScripts && scripts.availability !== "quickjs")
+          throw new ToolInputError(
+            scripts.availability === "off"
+              ? "runScripts is refused: this server runs no module scripts. Its operator enables them with STORY_MODULE_SCRIPTS=quickjs."
+              : "runScripts is refused: the script sandbox failed to start on this server. Check the server log."
+          )
         const report = unwrap(
           await dryRunModuleTurn({
             storyId: args.storyId,
             candidate,
             calls: args.calls ?? [],
             passage: args.passage,
+            scripts: scripts.host,
+            signal,
           })
         )
         const failedSteps = report.steps.filter((s) => !s.ok).length
@@ -504,6 +547,7 @@ export const registerTestModule: RegisterTool = (server) => {
           {
             storyId: args.storyId,
             valid: true,
+            scripts: scripts.availability,
             report: {
               ...report,
               bound: report.bound.slice(0, MAX_MODULES),
@@ -534,6 +578,7 @@ const writeInput = z.object({
 
 const writeOutput = z.object({
   storyId: z.string(),
+  scripts: scriptsField.nullable(),
   moduleId: z.string(),
   version: z.string(),
   enabled: z.boolean(),
@@ -569,7 +614,7 @@ export const registerModuleWrite: RegisterTool = (server) => {
         openWorldHint: false,
       },
     },
-    async (args) =>
+    async (args, ctx) =>
       runTool("module_write", async () => {
         const { storyId: id, action } = args
         let result
@@ -596,10 +641,19 @@ export const registerModuleWrite: RegisterTool = (server) => {
         const record = unwrap(result)
         // The write has committed, so a failed diagnostics read must not
         // turn into an error that says nothing was written.
-        const overview = await inspectStoryModules(id).catch((error) => {
-          console.error("[mcp:module_write] diagnostics", error)
-          return null
+        const diagnostics = await openInspectionScripts({
+          run: false,
+          signal: ctx.mcpReq.signal,
         })
+          .then(async (scripts) => ({
+            scripts: scripts.availability,
+            overview: await inspectStoryModules(id, scripts.host),
+          }))
+          .catch((error) => {
+            console.error("[mcp:module_write] diagnostics", error)
+            return null
+          })
+        const overview = diagnostics?.overview
         const known = overview?.ok ? overview.data : null
         const bound = known ? known.bound.includes(record.moduleId) : null
         const issues = known ? issuesFor(known, record.moduleId) : []
@@ -613,6 +667,7 @@ export const registerModuleWrite: RegisterTool = (server) => {
           ),
           {
             storyId: id,
+            scripts: diagnostics?.scripts ?? null,
             moduleId: record.moduleId,
             version: record.version,
             enabled: record.enabled,

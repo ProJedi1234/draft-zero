@@ -1,5 +1,5 @@
 import { RequiredOperationError } from "../types"
-import type { EngineStage, EngineTool } from "../turn"
+import type { EngineStage, EngineTool, ToolFailure } from "../turn"
 import {
   searchSkills,
   skillToolName,
@@ -146,11 +146,17 @@ export function createSkillSession({
     context: Parameters<EngineTool["execute"]>[1]
   ): Promise<string> {
     const problem = argumentProblem(entry.descriptor.parameters, args)
-    if (problem) return toolError(problem)
+    if (problem) return refusal(context, "invalid", problem)
     if (entry.calls >= entry.maxCalls)
-      return toolError("This tool has reached its call limit for the turn.")
+      return refusal(
+        context,
+        "refused",
+        "This tool has reached its call limit for the turn."
+      )
     if (totalCalls >= limits.maxToolCalls)
-      return toolError(
+      return refusal(
+        context,
+        "refused",
         "Skill tools have reached their call limit for the turn."
       )
     entry.calls++
@@ -170,7 +176,8 @@ export function createSkillSession({
         throw new TypeError("A skill tool must return text.")
       return result
     } catch (error) {
-      if (error instanceof Timeout) return toolError("The tool timed out.")
+      if (error instanceof Timeout)
+        return refusal(context, "timeout", "The tool timed out.")
       throw error
     }
   }
@@ -223,13 +230,16 @@ export function createSkillSession({
       },
     },
     stages: ["input", "output"],
-    async execute(args, { signal, stage }) {
+    async execute(args, context) {
+      const { signal, stage } = context
       const skill = findVisible(args.skill)
-      if (!skill) return toolError("No skill has that id.")
+      if (!skill) return refusal(context, "refused", "No skill has that id.")
       if (activeIds.includes(skill.id))
-        return toolError("That skill is already loaded.")
+        return refusal(context, "refused", "That skill is already loaded.")
       if (activeIds.length >= limits.maxActiveSkills)
-        return toolError(
+        return refusal(
+          context,
+          "refused",
           `At most ${limits.maxActiveSkills} skills can be loaded in one turn.`
         )
       let instructions: string
@@ -238,7 +248,11 @@ export function createSkillSession({
       } catch (error) {
         signal.throwIfAborted()
         if (error instanceof RequiredOperationError) throw error
-        return toolError("The skill could not be loaded.")
+        return refusal(
+          context,
+          error instanceof Timeout ? "timeout" : "refused",
+          "The skill could not be loaded."
+        )
       }
       // Activate only after the instructions arrive, so a failed load binds nothing.
       const { tools, withheld } = bind(skill)
@@ -267,21 +281,34 @@ export function createSkillSession({
       },
     },
     stages: ["input", "output"],
-    async execute(args, { signal }) {
+    async execute(args, context) {
+      const { signal } = context
       const skill = findVisible(args.skill)
       if (!skill || !activeIds.includes(skill.id))
-        return toolError("Load the skill before reading its references.")
+        return refusal(
+          context,
+          "refused",
+          "Load the skill before reading its references."
+        )
       const reference = skill.references?.find(
         (item) => item.name === args.reference
       )
       if (!reference)
-        return toolError("That skill has no reference with that name.")
+        return refusal(
+          context,
+          "refused",
+          "That skill has no reference with that name."
+        )
       try {
         return await loadDocument(reference.load, signal)
       } catch (error) {
         signal.throwIfAborted()
         if (error instanceof RequiredOperationError) throw error
-        return toolError("The reference could not be loaded.")
+        return refusal(
+          context,
+          error instanceof Timeout ? "timeout" : "refused",
+          "The reference could not be loaded."
+        )
       }
     },
   }
@@ -384,7 +411,13 @@ async function withDeadline<T>(
   }
 }
 
-function toolError(error: string): string {
+/** The refusal text the agent reads, reported out of band as well. */
+function refusal(
+  context: { failed?: (kind: ToolFailure) => void },
+  kind: ToolFailure,
+  error: string
+): string {
+  context.failed?.(kind)
   return JSON.stringify({ error })
 }
 
