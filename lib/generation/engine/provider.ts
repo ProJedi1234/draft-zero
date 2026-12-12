@@ -79,7 +79,6 @@ type ProviderResult = Awaited<ReturnType<AgentRound>> & { reasoning: Reasoning }
 interface Measurements {
   generationId: string | null
   usage: GenerationUsage | null
-  cacheWriteTokens: number | null
 }
 
 type Reasoning = {
@@ -244,11 +243,7 @@ async function callOpenRouter(
   const reasoning: Reasoning = { text: "" }
   for await (const chunk of result.value) {
     measurements.generationId ??= chunk.id || null
-    if (chunk.usage) {
-      measurements.usage = openRouterUsage(chunk.usage)
-      measurements.cacheWriteTokens =
-        chunk.usage.promptTokensDetails?.cacheWriteTokens ?? null
-    }
+    if (chunk.usage) measurements.usage = openRouterUsage(chunk.usage)
     signal.throwIfAborted()
     if (chunk.error) throw new Error("OpenRouter reported a provider error.")
     const choice = chunk.choices[0]
@@ -409,7 +404,6 @@ export function createAgentRound(
     const measurements: Measurements = {
       generationId: null,
       usage: null,
-      cacheWriteTokens: null,
     }
 
     // Prepare the complete request before opening a row for a provider attempt.
@@ -497,7 +491,7 @@ export function createAgentRound(
       }
       throw error
     } finally {
-      const { generationId, usage, cacheWriteTokens } = measurements
+      const { generationId, usage } = measurements
       await io.settle(callId, { status, generationId, usage })
       spend.record({
         role: "agent",
@@ -506,7 +500,6 @@ export function createAgentRound(
         status,
         generationId,
         usage,
-        cacheWriteTokens,
       } satisfies EngineCallRecord)
       if (
         key &&

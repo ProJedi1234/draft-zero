@@ -741,6 +741,7 @@ describe("saying what it is doing", () => {
         reasoningTokens: 200,
         costUsd: null,
         cachedPromptTokens: null,
+        cacheWriteTokens: null,
         upstreamPromptCostUsd: null,
         upstreamCompletionCostUsd: null,
         isByok: null,

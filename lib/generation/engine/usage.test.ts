@@ -4,12 +4,17 @@ import type { GenerationUsage } from "@/lib/generation/types"
 
 import { createTurnSpend } from "./usage"
 
-const usage = (costUsd: number | null, cached: number): GenerationUsage => ({
+const usage = (
+  costUsd: number | null,
+  cached: number,
+  cacheWriteTokens: number
+): GenerationUsage => ({
   promptTokens: 100,
   completionTokens: 10,
   reasoningTokens: 2,
   costUsd,
   cachedPromptTokens: cached,
+  cacheWriteTokens,
   upstreamPromptCostUsd: null,
   upstreamCompletionCostUsd: null,
   isByok: false,
@@ -23,8 +28,7 @@ test("turn spend splits agent and narrator requests and counts unpriced ones", (
     modelId: "fiction/director",
     status: "ok",
     generationId: "g1",
-    usage: usage(0.001, 80),
-    cacheWriteTokens: 20,
+    usage: usage(0.001, 80, 20),
   })
   spend.record({
     role: "agent",
@@ -33,7 +37,6 @@ test("turn spend splits agent and narrator requests and counts unpriced ones", (
     status: "aborted",
     generationId: "g2",
     usage: null,
-    cacheWriteTokens: null,
   })
   spend.record({
     role: "narrator",
@@ -41,8 +44,7 @@ test("turn spend splits agent and narrator requests and counts unpriced ones", (
     modelId: "fiction/narrator",
     status: "ok",
     generationId: "g3",
-    usage: usage(0.004, 90),
-    cacheWriteTokens: 0,
+    usage: usage(0.004, 90, 10),
   })
   const { agent, narrator, total } = spend.summary()
   expect(agent).toMatchObject({
@@ -52,8 +54,16 @@ test("turn spend splits agent and narrator requests and counts unpriced ones", (
     costUsd: 0.001,
     unpricedRequests: 1,
   })
-  expect(narrator).toMatchObject({ requests: 1, cacheReadTokens: 90 })
-  expect(total).toMatchObject({ requests: 3, promptTokens: 200 })
+  expect(narrator).toMatchObject({
+    requests: 1,
+    cacheReadTokens: 90,
+    cacheWriteTokens: 10,
+  })
+  expect(total).toMatchObject({
+    requests: 3,
+    promptTokens: 200,
+    cacheWriteTokens: 30,
+  })
   expect(total.costUsd).toBeCloseTo(0.005)
   expect(spend.agentCostUsd()).toBeCloseTo(0.001)
 })

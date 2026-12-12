@@ -479,6 +479,8 @@ export const generationCalls = pgTable(
      * said nothing, which is different from "none were cached".
      */
     cachedPromptTokens: integer("cached_prompt_tokens"),
+    /** Prompt tokens written to the provider cache, when reported. */
+    cacheWriteTokens: integer("cache_write_tokens"),
     /** Total, USD. NULL until known; stays NULL on a call we never priced. */
     costUsd: numeric("cost_usd", { precision: 20, scale: 12 }),
     /**

@@ -141,6 +141,7 @@ export class MockGenerationProvider implements GenerationProvider {
         // invented one would be indistinguishable from a billed one downstream.
         costUsd: null,
         cachedPromptTokens: null,
+        cacheWriteTokens: null,
         upstreamPromptCostUsd: null,
         upstreamCompletionCostUsd: null,
         isByok: null,

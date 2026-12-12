@@ -93,12 +93,13 @@ function renderWhere(call: UpdateCall) {
 /**
  * The value a settle statement actually binds for a measurement column.
  *
- * Those columns are not plain values: each is a `case when cost_source =
+ * Most measurements use `case when cost_source =
  * 'reconciled' then <column> else $1 end`, so that a settle landing after a
  * reconciliation cannot overwrite OpenRouter's own accounting (see `keep` in
  * lib/generation/calls.ts). The bound parameter is the value the settle would
  * write to a row that has NOT been reconciled, which is what these tests are
- * about; `guardsReconciled` covers the other arm.
+ * about; `guardsReconciled` covers the other arm. Cache writes use `coalesce`
+ * because reconciliation does not report them.
  */
 function settleValue(call: UpdateCall, key: string): unknown {
   const expr = call.set[key]
@@ -150,6 +151,7 @@ const USAGE: GenerationUsage = {
   reasoningTokens: 96,
   costUsd: 0.000123456789,
   cachedPromptTokens: 3800,
+  cacheWriteTokens: 410,
   upstreamPromptCostUsd: 0.0001,
   upstreamCompletionCostUsd: 0.00002,
   isByok: false,
@@ -263,11 +265,33 @@ describe("settleCall", () => {
     expect(settleValue(call, "completionTokens")).toBe(318)
     expect(settleValue(call, "reasoningTokens")).toBe(96)
     expect(settleValue(call, "cachedPromptTokens")).toBe(3800)
+    expect(settleValue(call, "cacheWriteTokens")).toBe(410)
     expect(settleValue(call, "upstreamPromptCostUsd")).toBe("0.000100000000")
     expect(settleValue(call, "upstreamCompletionCostUsd")).toBe(
       "0.000020000000"
     )
     expect(settleValue(call, "isByok")).toBe(false)
+  })
+
+  test("cache writes distinguish an explicit zero from missing usage", async () => {
+    await settleCall("call-1", {
+      status: "ok",
+      generationId: "gen-abc",
+      usage: { ...USAGE, cacheWriteTokens: 0 },
+    })
+    await settleCall("call-2", {
+      status: "aborted",
+      generationId: "gen-def",
+      usage: null,
+    })
+
+    const [measured, missing] = settleUpdates()
+    expect(settleValue(measured, "cacheWriteTokens")).toBe(0)
+    expect(settleValue(missing, "cacheWriteTokens")).toBeNull()
+    const expr = missing.set.cacheWriteTokens as SQLClass
+    expect(dialect.sqlToQuery(expr).sql).toBe(
+      'coalesce($1::int, "generation_calls"."cache_write_tokens")'
+    )
   })
 
   test("it settles exactly the one row, by id", async () => {
@@ -335,7 +359,7 @@ describe("settleCall", () => {
     // forgets it. Reconciliation sleeps first, so settle wins in practice —
     // but the losing order is the destructive one: an aborted call settles with
     // no usage, so an unguarded settle arriving second would overwrite
-    // OpenRouter's own figure with NULL. Every measurement column defers.
+    // OpenRouter's own figure with NULL. These measurements defer.
     await settleCall("call-1", {
       status: "aborted",
       generationId: "gen-abc",
