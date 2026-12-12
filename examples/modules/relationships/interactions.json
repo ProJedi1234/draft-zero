@@ -1,0 +1,22 @@
+{
+  "start": { "trust": 0, "affection": 0 },
+  "maxStepPerCall": 15,
+  "kinds": {
+    "kindness": { "trust": 2, "affection": 3 },
+    "help": { "trust": 4, "affection": 2 },
+    "keep_promise": { "trust": 5, "affection": 1 },
+    "flirt": { "trust": 0, "affection": 3 },
+    "argue": { "trust": -1, "affection": -3 },
+    "insult": { "trust": -2, "affection": -5 },
+    "break_promise": { "trust": -6, "affection": -2 },
+    "betray": { "trust": -12, "affection": -8 }
+  },
+  "gift": { "base": 2, "perCoins": 4, "max": 10 },
+  "bands": [
+    [-60, "hostile"],
+    [-20, "wary"],
+    [20, "neutral"],
+    [60, "warm"],
+    [101, "devoted"]
+  ]
+}

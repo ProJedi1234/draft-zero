@@ -1,0 +1,91 @@
+{
+  "currency": "crowns",
+  "startingPurse": 40,
+  "items": [
+    {
+      "id": "bread",
+      "name": "Loaf of bread",
+      "price": 2,
+      "category": "food",
+      "aliases": ["loaf", "bread loaf", "something to eat", "food"],
+      "nourish": { "hunger": -20 }
+    },
+    {
+      "id": "stew",
+      "name": "Bowl of tavern stew",
+      "price": 4,
+      "category": "meal",
+      "aliases": ["meal", "hot meal", "dinner", "supper", "the usual"],
+      "consumeOnPurchase": true,
+      "nourish": { "hunger": -45, "thirst": -10, "warmth": 10 }
+    },
+    {
+      "id": "ale",
+      "name": "Mug of ale",
+      "price": 1,
+      "category": "drink",
+      "aliases": ["beer", "a drink", "drink", "pint"],
+      "consumeOnPurchase": true,
+      "nourish": { "thirst": -25, "fatigue": -5 }
+    },
+    {
+      "id": "waterskin",
+      "name": "Full waterskin",
+      "price": 1,
+      "category": "drink",
+      "aliases": ["water", "canteen"],
+      "nourish": { "thirst": -40 }
+    },
+    {
+      "id": "rations",
+      "name": "Trail rations (one day)",
+      "price": 5,
+      "category": "food",
+      "aliases": ["trail food", "provisions", "supplies"],
+      "nourish": { "hunger": -35 }
+    },
+    {
+      "id": "room",
+      "name": "Night in a shared room",
+      "price": 6,
+      "category": "lodging",
+      "aliases": ["bed", "a room", "lodging", "somewhere to sleep"],
+      "consumeOnPurchase": true
+    },
+    {
+      "id": "cloak",
+      "name": "Wool cloak",
+      "price": 12,
+      "category": "gear",
+      "aliases": ["coat", "warm clothes", "cloak"]
+    },
+    {
+      "id": "rope",
+      "name": "Coil of hemp rope",
+      "price": 3,
+      "category": "gear",
+      "aliases": ["rope"]
+    },
+    {
+      "id": "flowers",
+      "name": "Bunch of wildflowers",
+      "price": 2,
+      "category": "gift",
+      "aliases": ["flowers", "bouquet", "posy"]
+    },
+    {
+      "id": "ribbon",
+      "name": "Silk ribbon",
+      "price": 8,
+      "category": "gift",
+      "aliases": ["ribbon", "something pretty", "a trinket"]
+    },
+    {
+      "id": "horse",
+      "name": "Riding horse",
+      "price": 120,
+      "category": "gear",
+      "aliases": ["mount", "pony", "steed"]
+    }
+  ]
+}
