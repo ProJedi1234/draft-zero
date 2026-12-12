@@ -55,6 +55,8 @@ final class StoryWorkspace {
     @ObservationIgnored private var subscriptions: [SyncSubscription] = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var refreshAgain = false
+    @ObservationIgnored private var readingManuscript = false
+    var manuscriptReadPending: Bool { readingManuscript || refreshAgain }
     @ObservationIgnored private var scheduledRefresh: Task<Void, Never>?
     @ObservationIgnored private var atmosphereShownAt: ContinuousClock.Instant?
     @ObservationIgnored private var atmosphereHold: Task<Void, Never>?
@@ -182,9 +184,16 @@ final class StoryWorkspace {
         }
     }
 
+    // World and older pages load separately and can't deliver the new passage.
+    private func readManuscript() async throws -> (WorkspacePayload, Data) {
+        readingManuscript = true
+        defer { readingManuscript = false }
+        return try await api.workspace(storyId: storyId)
+    }
+
     private func load() async {
         do {
-            let (payload, json) = try await api.workspace(storyId: storyId)
+            let (payload, json) = try await readManuscript()
             await apply(payload, fresh: true)
             if payload.story.features?.world?.enabled == true { await world.load() }
             local?.saveWorkspace(storyId, json: json)

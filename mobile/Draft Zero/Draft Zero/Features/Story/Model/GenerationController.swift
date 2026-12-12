@@ -435,17 +435,21 @@ final class GenerationController {
         // Every device refreshes: the web's passive mirrors ride the bus
         // change, but a refresh here costs one read and never misses.
         refreshOwed = false
+        Task { await workspace?.refreshNow() }
         // A stop or a mid-stream failure is priced after the fact.
         if end.status != .ok { scheduleCostRefresh() }
 
         settleTimer?.cancel()
         settleTimer = Task { [weak self] in
-            // A slow workspace read must not expire the only visible copy.
-            await self?.workspace?.refreshNow()
-            guard !Task.isCancelled else { return }
-            try? await Task.sleep(for: SyncTiming.settleTimeout)
-            guard !Task.isCancelled, let self, self.status == .settling else { return }
-            self.reset()
+            let deadline = ContinuousClock.now + .seconds(60)
+            repeat {
+                try? await Task.sleep(for: SyncTiming.settleTimeout)
+                guard !Task.isCancelled, let self, self.status == .settling else { return }
+                if self.workspace?.manuscriptReadPending != true || ContinuousClock.now >= deadline {
+                    self.reset()
+                    return
+                }
+            } while true
         }
         workspaceDidRefresh()
     }

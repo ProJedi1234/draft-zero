@@ -3,6 +3,11 @@
 // before launch, so no model is called.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
+import {
+  startGeneration,
+  stopGeneration,
+  syncClientId,
+} from "@/lib/sync/client"
 import { ORIGIN_HEADER } from "@/lib/services/context"
 
 import { captureBus, installFakeDb } from "@/lib/services/test-support"
@@ -118,4 +123,29 @@ describe("DELETE /api/stories/:storyId/generation", () => {
     const res = await route.DELETE(request("DELETE", ["runId"]), params)
     expect(res.status).toBe(400)
   })
+})
+
+test("web controls preserve conflicts and scope Stop to the pending turn", async () => {
+  live.reserveRun(STORY, "turn-1")
+  const original = globalThis.fetch
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const req = new Request(new URL(url, ENDPOINT), init)
+    expect(req.url).toBe(ENDPOINT)
+    expect(req.headers.get(ORIGIN_HEADER)).toBe(syncClientId)
+    return req.method === "POST"
+      ? route.POST(req, params)
+      : route.DELETE(req, params)
+  }) as unknown as typeof fetch
+  try {
+    expect(await startGeneration(STORY, { turnId: "turn-2" })).toMatchObject({
+      ok: false,
+      code: "conflict",
+    })
+    await stopGeneration(STORY, null, "turn-2")
+    expect(stopLatched()).toBe(false)
+    await stopGeneration(STORY, null, "turn-1")
+    expect(stopLatched()).toBe(true)
+  } finally {
+    globalThis.fetch = original
+  }
 })
