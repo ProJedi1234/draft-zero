@@ -10,7 +10,12 @@ export {
   type SkillToolContext,
   type SkillToolDescriptor,
 } from "./catalog"
-export { argumentProblem, schemaProblem, type ArgumentSchema } from "./schema"
+export {
+  argumentProblem,
+  schemaProblem,
+  valueSchemaProblem,
+  type ArgumentSchema,
+} from "./schema"
 export {
   createSkillSession,
   DEFAULT_SKILL_LIMITS,

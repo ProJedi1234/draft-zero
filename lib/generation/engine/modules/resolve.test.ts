@@ -76,17 +76,32 @@ test("blocks every member of a cycle and what depends on it", () => {
   ])
 })
 
-test("gives a tool name to the first module in resolution order", () => {
+test("lets modules share a tool name, since the runtime namespaces tools", () => {
   const result = resolveModules([
     mod("b", { tools: [tool("look")] }),
     mod("a", { tools: [tool("look")] }),
   ])
-  expect(result.active.map((m) => m.id)).toEqual(["a"])
+  expect(result.active.map((m) => m.id)).toEqual(["a", "b"])
+  expect(result.issues).toEqual([])
+})
+
+test("gives a shared state key to the first module in resolution order", () => {
+  const field = (scope: "story" | "module") => ({
+    key: "gold",
+    scope,
+    schema: { type: "integer" },
+  })
+  const result = resolveModules([
+    mod("b", { state: [field("story")] }),
+    mod("a", { state: [field("story")] }),
+    mod("c", { state: [field("module")] }),
+  ])
+  expect(result.active.map((m) => m.id)).toEqual(["a", "c"])
   expect(result.issues).toEqual([
     {
       moduleId: "b",
-      kind: "tool_conflict",
-      message: "b declares tool look, which a already provides.",
+      kind: "state_conflict",
+      message: "b declares story state gold, which a already owns.",
     },
   ])
 })

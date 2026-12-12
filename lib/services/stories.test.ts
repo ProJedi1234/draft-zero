@@ -424,6 +424,7 @@ describe("duplicateStory", () => {
       "insert",
       "insert",
       "select",
+      "insert",
     ])
     expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       id: COPY,
@@ -485,6 +486,7 @@ describe("duplicateStory", () => {
       "insert",
       "insert",
       "insert",
+      "insert",
     ])
   })
 
@@ -537,7 +539,7 @@ describe("duplicateStory", () => {
     expect(db.statements).toEqual([])
   })
 
-  test("an empty story copies only its row", async () => {
+  test("a full copy of an empty story skips passage state", async () => {
     db.next([row()])
     noCardHistory()
     db.next([])
@@ -553,6 +555,7 @@ describe("duplicateStory", () => {
       "select",
       "select",
       "select",
+      "insert",
       "insert",
     ])
   })

@@ -279,7 +279,7 @@ describe("duplicate_story", () => {
       structuredContent: { id: string; title: string; sourceId: string }
     }
 
-    expect(roots()).toEqual([...Array(7).fill("select"), "insert"])
+    expect(roots()).toEqual([...Array(7).fill("select"), "insert", "insert"])
     expect(result.isError).toBeUndefined()
     expect(copyId()).not.toBe("story-1")
     expect(result.structuredContent).toEqual({
@@ -304,9 +304,8 @@ describe("duplicate_story", () => {
       makeCtx()
     )) as { structuredContent: { id: string; title: string } }
 
-    // One insert, no follow-up rename: a rename that failed after the copy
-    // was published would read as an error, and a retry would copy again.
-    expect(roots()).toEqual([...Array(7).fill("select"), "insert"])
+    // A separate rename after publication would leave a copy behind on failure.
+    expect(roots()).toEqual([...Array(7).fill("select"), "insert", "insert"])
     expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       title: "Road Not Taken",
     })

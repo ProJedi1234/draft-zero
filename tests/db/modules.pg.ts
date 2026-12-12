@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
-import { eq } from "drizzle-orm"
+import { asc, eq } from "drizzle-orm"
 
 import { closeDb, getDb, migrateOnce, truncateAll } from "./harness"
 import {
@@ -8,7 +8,8 @@ import {
 } from "@/lib/generation/engine/modules/fixtures"
 
 const { NO_ORIGIN } = await import("@/lib/services/context")
-const { createStory, deleteStory } = await import("@/lib/services/stories")
+const { createStory, deleteStory, duplicateStory } =
+  await import("@/lib/services/stories")
 const { storyModules } = await import("@/lib/db/schema")
 const modules = await import("@/lib/generation/engine/modules/service")
 
@@ -151,6 +152,58 @@ test("keeps installs per story and drops them with the story", async () => {
     await db.select().from(storyModules).where(eq(storyModules.storyId, first))
   ).toEqual([])
 })
+
+test.each(["full", "opening"] as const)(
+  "copies every module installation with a %s story copy",
+  async (scope) => {
+    const storyId = await story()
+    expect(
+      await modules.installModule({ storyId, manifest: core() }, NO_ORIGIN)
+    ).toMatchObject({ ok: true })
+    expect(
+      await modules.installModule(
+        { storyId, manifest: fullManifestFixture(), enabled: false },
+        NO_ORIGIN
+      )
+    ).toMatchObject({ ok: true })
+    const db = await getDb()
+    await db.insert(storyModules).values({
+      storyId,
+      moduleId: "legacy-module",
+      version: "1.0.0",
+      manifestJson: '{"schemaVersion":99}',
+      enabled: false,
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    })
+    const rowsFor = (id: string) =>
+      db
+        .select()
+        .from(storyModules)
+        .where(eq(storyModules.storyId, id))
+        .orderBy(asc(storyModules.moduleId))
+
+    const source = await rowsFor(storyId)
+    expect(source).toHaveLength(3)
+    const copied = await duplicateStory({ id: storyId, scope }, NO_ORIGIN)
+    if (!copied.ok) throw Error(copied.error)
+    const copyId = copied.data.id
+    expect(await rowsFor(copyId)).toEqual(
+      source.map((row) => ({ ...row, storyId: copyId }))
+    )
+    expect(
+      (await modules.resolveStoryModules(copyId)).active.map((m) => m.id)
+    ).toEqual(["core-state"])
+
+    expect(
+      await modules.enableModule(
+        { storyId: copyId, moduleId: "inventory" },
+        NO_ORIGIN
+      )
+    ).toMatchObject({ ok: true })
+    expect(await rowsFor(storyId)).toEqual(source)
+  }
+)
 
 test("reports unknown stories, invalid input, and stored rows that stopped validating", async () => {
   expect(

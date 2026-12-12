@@ -15,7 +15,7 @@ export type ModuleIssueKind =
   | "version_mismatch"
   | "inactive_dependency"
   | "cycle"
-  | "tool_conflict"
+  | "state_conflict"
   | "invalid_manifest"
 
 export interface ModuleIssue {
@@ -41,7 +41,9 @@ export function resolveModules(
   const state = new Map<string, "active" | "blocked">()
   const stack: string[] = []
   const cyclic = new Set<string>()
-  const toolOwners = new Map<string, string>()
+  // Story and entity keys have one writer across modules. Tools need no such
+  // rule, because the runtime namespaces them by module id.
+  const stateOwners = new Map<string, string>()
   const active: ModuleManifest[] = []
   const issues: ModuleIssue[] = []
 
@@ -97,14 +99,18 @@ export function resolveModules(
     if (cyclic.has(id))
       return block(id, "cycle", `${id} is part of a dependency cycle.`)
     if (problem) return block(id, ...problem)
-    const clash = manifest.tools.find((tool) => toolOwners.has(tool.name))
+    const shared = manifest.state.filter((field) => field.scope !== "module")
+    const clash = shared.find((field) =>
+      stateOwners.has(`${field.scope}:${field.key}`)
+    )
     if (clash)
       return block(
         id,
-        "tool_conflict",
-        `${id} declares tool ${clash.name}, which ${toolOwners.get(clash.name)} already provides.`
+        "state_conflict",
+        `${id} declares ${clash.scope} state ${clash.key}, which ${stateOwners.get(`${clash.scope}:${clash.key}`)} already owns.`
       )
-    for (const tool of manifest.tools) toolOwners.set(tool.name, id)
+    for (const field of shared)
+      stateOwners.set(`${field.scope}:${field.key}`, id)
     state.set(id, "active")
     active.push(manifest)
   }

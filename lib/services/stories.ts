@@ -3,7 +3,7 @@
 // or an MCP tool alike.
 import "server-only"
 
-import { and, asc, eq, isNull } from "drizzle-orm"
+import { and, asc, eq, isNull, sql } from "drizzle-orm"
 
 import { getDb, type DrizzleDb, type DrizzleTx } from "@/lib/db/client"
 import { nextStoryPosition } from "@/lib/db/entry-writes"
@@ -24,6 +24,7 @@ import {
   modelProfiles,
   stories,
   storyEntries,
+  storyModules,
   type StoryRow,
   worldPatches,
 } from "@/lib/db/schema"
@@ -573,6 +574,21 @@ export async function duplicateStory(
             entryIds,
             entityCopies,
           })
+        // Keep older manifests available for repair in the copy.
+        await tx.insert(storyModules).select(
+          tx
+            .select({
+              storyId: sql<string>`${copyId}`.as("story_id"),
+              moduleId: storyModules.moduleId,
+              version: storyModules.version,
+              manifestJson: storyModules.manifestJson,
+              enabled: storyModules.enabled,
+              installedAt: storyModules.installedAt,
+              updatedAt: storyModules.updatedAt,
+            })
+            .from(storyModules)
+            .where(eq(storyModules.storyId, id))
+        )
         return ok(row)
       },
       { isolationLevel: "repeatable read" }
