@@ -34,7 +34,7 @@ function check(
   if (!isRecord(schema)) return `${path} must be an object`
   if (depth > MAX_DEPTH) return `${path} nests too deeply`
   const type = schema.type
-  if (typeof type !== "string" || !(type in KEYWORDS))
+  if (typeof type !== "string" || !Object.hasOwn(KEYWORDS, type))
     return `${path}.type must be one of ${Object.keys(KEYWORDS).join(", ")}`
   if (root && type !== "object") return `${path} must describe an object`
   for (const key of Object.keys(schema)) {
@@ -49,16 +49,15 @@ function check(
 
   switch (type) {
     case "object": {
-      const properties = schema.properties ?? {}
+      const { properties = {}, required = [] } = schema
       if (!isRecord(properties)) return `${path}.properties must be an object`
       // An omitted value would tell the provider extra keys are fine while validation rejects them.
       if (schema.additionalProperties !== false)
         return `${path}.additionalProperties must be false`
-      const required = schema.required ?? []
       if (
         !Array.isArray(required) ||
         required.some(
-          (name) => typeof name !== "string" || !(name in properties)
+          (name) => typeof name !== "string" || !Object.hasOwn(properties, name)
         )
       )
         return `${path}.required must name declared properties`
@@ -122,16 +121,21 @@ export function argumentProblem(
   switch (schema.type) {
     case "object": {
       if (!isRecord(value)) return `${path} must be an object`
-      const properties = (schema.properties ?? {}) as Record<
-        string,
-        ArgumentSchema
-      >
-      for (const name of (schema.required ?? []) as string[])
-        if (value[name] === undefined) return `${path}.${name} is required`
+      const { properties = {}, required = [] } = schema as {
+        properties?: Record<string, ArgumentSchema>
+        required?: string[]
+      }
+      for (const name of required)
+        if (!Object.hasOwn(value, name) || value[name] === undefined)
+          return `${path}.${name} is required`
       for (const [name, item] of Object.entries(value)) {
-        const child = properties[name]
-        if (!child) return `${path}.${name} is not a known argument`
-        const problem = argumentProblem(child, item, `${path}.${name}`)
+        if (!Object.hasOwn(properties, name))
+          return `${path}.${name} is not a known argument`
+        const problem = argumentProblem(
+          properties[name],
+          item,
+          `${path}.${name}`
+        )
         if (problem) return problem
       }
       return null
