@@ -942,7 +942,7 @@ async function finishRun(
   // long as it was — so neither the window nor the mood can have moved, and the
   // answer is already known without reading anything.
   if (!run.discarded && entryId !== null) {
-    if (!firstParty || firstParty.published(entryId).scheduleCardsWorld)
+    if (!firstParty || firstParty.published().scheduleCardsWorld)
       schedulePostTurn(run.storyId, entryId)
     scheduleSummary(run.storyId)
     if (!firstParty) scheduleAtmosphere(run.storyId)

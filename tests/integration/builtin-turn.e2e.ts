@@ -956,3 +956,19 @@ test("enabling Living World mid-passage schedules the anchor; an older gap permi
   ).toBe(true)
   expect(await background(gap)).toHaveLength(0)
 })
+
+test("disabling the engine during narration hands auto tint to the legacy runner", async () => {
+  const id = await story({ atmosphere: true })
+  await generate(id, {
+    duringNarration: async () => {
+      await api(
+        storyPath(id),
+        { features: { engine: { enabled: false } } },
+        "PATCH"
+      )
+    },
+    observe: { atmosphere: "lagoon" },
+  })
+  await expectBackground(id, ["atmosphere"])
+  expect((await workspace(id)).story.tintHue).toBe(60)
+})

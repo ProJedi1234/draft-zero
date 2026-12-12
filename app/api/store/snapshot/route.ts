@@ -65,10 +65,13 @@ export async function GET(request: Request): Promise<Response> {
     // Both reads in one transaction: the id list decides what the client
     // deletes, so a story committed between the two would otherwise be missing
     // from allIds and swept off a device that had just been told about it.
-    const { rows, allIds } = await db.transaction(async (tx) => ({
-      rows: await listStoryRecords({ since, tx }),
-      allIds: await listStoryIdVersions(tx),
-    }))
+    const { rows, allIds } = await db.transaction(
+      async (tx) => ({
+        rows: await listStoryRecords({ since, tx }),
+        allIds: await listStoryIdVersions(tx),
+      }),
+      { isolationLevel: "repeatable read" }
+    )
     return json({
       serverTime: new Date().toISOString(),
       entity: "story",

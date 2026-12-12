@@ -198,9 +198,15 @@ export interface StoryRecordRow {
  * over the handful of stories that actually changed.
  */
 export async function listStoryRecords(
-  options: { storyId?: string; since?: string; tx?: Handle } = {}
+  options: { storyId?: string; since?: string; tx?: DrizzleTx } = {}
 ): Promise<StoryRecordRow[]> {
-  const db = options.tx ?? (await getDb())
+  if (!options.tx) {
+    const db = await getDb()
+    return db.transaction((tx) => listStoryRecords({ ...options, tx }), {
+      isolationLevel: "repeatable read",
+    })
+  }
+  const db = options.tx
   const where = options.storyId
     ? eq(stories.id, options.storyId)
     : options.since !== undefined
