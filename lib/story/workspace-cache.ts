@@ -209,6 +209,15 @@ export function cachedStoryIds(): string[] {
   return [...cache.keys()]
 }
 
+// Match the native request timeout so a stalled read can't lock the composer.
+export function shouldWaitForWorkspace(
+  storyId: string,
+  elapsedMs: number,
+  routePending: boolean
+): boolean {
+  return elapsedMs < 60_000 && (routePending || inFlight.has(storyId))
+}
+
 // A sync revision can arrive after the server took its snapshot. Collapse
 // that burst into one read that starts after the current request settles.
 export function fetchWorkspacePayload(

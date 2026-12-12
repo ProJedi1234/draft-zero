@@ -441,9 +441,15 @@ final class GenerationController {
 
         settleTimer?.cancel()
         settleTimer = Task { [weak self] in
-            try? await Task.sleep(for: SyncTiming.settleTimeout)
-            guard !Task.isCancelled, let self, self.status == .settling else { return }
-            self.reset()
+            let deadline = ContinuousClock.now + .seconds(60)
+            repeat {
+                try? await Task.sleep(for: SyncTiming.settleTimeout)
+                guard !Task.isCancelled, let self, self.status == .settling else { return }
+                if self.workspace?.manuscriptReadPending != true || ContinuousClock.now >= deadline {
+                    self.reset()
+                    return
+                }
+            } while true
         }
         workspaceDidRefresh()
     }
