@@ -39,6 +39,19 @@ import type {
  */
 export type Handle = DrizzleDb | DrizzleTx
 
+type CommitEffects = (
+  tx: DrizzleTx,
+  anchor: { entryId: string; variantGroupId: string }
+) => Promise<unknown>
+
+async function lockPublication(tx: DrizzleTx, storyId: string) {
+  await tx
+    .select({ id: stories.id })
+    .from(stories)
+    .where(eq(stories.id, storyId))
+    .for("update")
+}
+
 export async function storyExists(
   db: Handle,
   storyId: string
@@ -172,6 +185,8 @@ export async function appendEntryCore(
   text: string,
   source: EntrySource,
   opts: {
+    entryId?: string
+    commitEffects?: CommitEffects
     action?: { kind: ActionKind; inputText: string } | null
     turnId?: string | null
     generation?: EntryGeneration | null
@@ -188,33 +203,34 @@ export async function appendEntryCore(
     return { ok: false, error: "Story not found." }
 
   const now = new Date().toISOString()
-  const id = crypto.randomUUID()
+  const id = opts.entryId ?? crypto.randomUUID()
   const generation = opts.generation ?? null
 
-  const row: StoryEntryRow = {
-    id,
-    storyId,
-    position: await nextStoryPosition(db, storyId),
-    source,
-    text: trimmed,
-    actionKind: opts.action?.kind ?? null,
-    inputText: opts.action?.inputText ?? null,
-    // A fresh append starts its own slot and is the only take in it; retries
-    // join an existing slot through appendRetryTakeCore.
-    variantGroupId: id,
-    variantIndex: 0,
-    isActive: true,
-    deletedAt: null,
-    genModelId: generation?.modelId ?? null,
-    genThinking: generation?.thinking ?? null,
-    genTemperature: generation?.temperature ?? null,
-    genProfileName: generation?.profileName ?? null,
-    promptTokens: generation?.promptTokens ?? null,
-    completionTokens: generation?.completionTokens ?? null,
-    createdAt: now,
-  }
+  const row = await db.transaction(async (tx) => {
+    if (opts.commitEffects) await lockPublication(tx, storyId)
+    const row: StoryEntryRow = {
+      id,
+      storyId,
+      position: await nextStoryPosition(tx, storyId),
+      source,
+      text: trimmed,
+      actionKind: opts.action?.kind ?? null,
+      inputText: opts.action?.inputText ?? null,
+      // A fresh append starts its own slot and is the only take in it; retries
+      // join an existing slot through appendRetryTakeCore.
+      variantGroupId: id,
+      variantIndex: 0,
+      isActive: true,
+      deletedAt: null,
+      genModelId: generation?.modelId ?? null,
+      genThinking: generation?.thinking ?? null,
+      genTemperature: generation?.temperature ?? null,
+      genProfileName: generation?.profileName ?? null,
+      promptTokens: generation?.promptTokens ?? null,
+      completionTokens: generation?.completionTokens ?? null,
+      createdAt: now,
+    }
 
-  await db.transaction(async (tx) => {
     await tx.insert(storyEntries).values(row)
     await stampCallEntry(tx, opts.callId, id, row.variantGroupId)
     // Which half this row is follows from its source. The other stays null
@@ -230,7 +246,12 @@ export async function appendEntryCore(
       },
       opts.turnId ?? null
     )
+    await opts.commitEffects?.(tx, {
+      entryId: id,
+      variantGroupId: row.variantGroupId,
+    })
     await touchStoryRow(tx, storyId, now)
+    return row
   })
 
   return {
@@ -258,7 +279,9 @@ async function appendRetryTakeCore(
   text: string,
   variantGroupId: string,
   generation: EntryGeneration | null,
-  callId: string | null
+  callId: string | null,
+  entryId?: string,
+  commitEffects?: CommitEffects
 ): Promise<ActionResult<{ entry: StoryEntry }>> {
   const trimmed = text.trim()
   if (trimmed === "")
@@ -266,10 +289,11 @@ async function appendRetryTakeCore(
 
   const db = await getDb()
   const now = new Date().toISOString()
-  const id = crypto.randomUUID()
+  const id = entryId ?? crypto.randomUUID()
 
   return db.transaction(
     async (tx): Promise<ActionResult<{ entry: StoryEntry }>> => {
+      if (commitEffects) await lockPublication(tx, storyId)
       // One query for the whole slot: the take to step aside, the highest
       // index so far, and the live count. A slot holds a handful of rows.
       const takes = await tx
@@ -343,6 +367,7 @@ async function appendRetryTakeCore(
         previousEntryId: previous.id,
         newEntryId: id,
       })
+      await commitEffects?.(tx, { entryId: id, variantGroupId })
       await touchStoryRow(tx, storyId, now)
 
       return {
@@ -375,6 +400,8 @@ export async function persistGeneratedEntry(
   storyId: string,
   text: string,
   opts: {
+    entryId?: string
+    commitEffects?: CommitEffects
     turnId?: string | null
     variantGroupId?: string
     generation?: EntryGeneration | null
@@ -390,6 +417,8 @@ export async function persistGeneratedEntry(
   if (opts.variantGroupId === undefined) {
     return appendEntryCore(storyId, text, "generated", {
       turnId: opts.turnId,
+      entryId: opts.entryId,
+      commitEffects: opts.commitEffects,
       generation: opts.generation,
       callId: opts.callId,
     })
@@ -399,6 +428,8 @@ export async function persistGeneratedEntry(
     text,
     opts.variantGroupId,
     opts.generation ?? null,
-    opts.callId ?? null
+    opts.callId ?? null,
+    opts.entryId,
+    opts.commitEffects
   )
 }

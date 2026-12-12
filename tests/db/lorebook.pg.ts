@@ -270,12 +270,12 @@ test("passage context and retry omit the current slot's cards and revisions", as
         NO_ORIGIN
       )
     )
-    expect(
-      launch.mock.calls[0][0].context.lore.map(({ content }) => content)
-    ).toEqual(["A newcomer."])
-    expect(launch.mock.calls[0][0].context.world?.join("\n")).not.toContain(
-      "Gull"
-    )
+    const launched = launch.mock.calls[0][0]
+    if (!("context" in launched)) throw new Error("Unexpected queued catch-up")
+    expect(launched.context.lore.map(({ content }) => content)).toEqual([
+      "A newcomer.",
+    ])
+    expect(launched.context.world?.join("\n")).not.toContain("Gull")
   } finally {
     launch.mockRestore()
   }

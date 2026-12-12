@@ -71,6 +71,8 @@ interface TagsResponse {
 interface ShowResponse {
   capabilities?: string[]
   model_info?: Record<string, unknown>
+  remote_model?: string
+  remote_host?: string
   /** The Modelfile's PARAMETER lines, one "name value" per line. */
   parameters?: string
 }
@@ -87,6 +89,7 @@ interface InstalledModel {
   family: string | null
   quantization: string | null
   thinking: boolean
+  remote: boolean
   trainedContext: number | null
   /** The Modelfile's num_ctx, which a decision request cannot override. */
   numCtx: number | null
@@ -168,6 +171,9 @@ async function fetchSnapshot(baseUrl: string): Promise<Snapshot> {
         family: tag.details?.family || null,
         quantization: tag.details?.quantization_level || null,
         thinking: capabilities.includes("thinking"),
+        remote:
+          Boolean(show.remote_model || show.remote_host) ||
+          tag.name.endsWith(":cloud"),
         trainedContext: trainedContext(show.model_info),
         numCtx:
           Number(/^num_ctx\s+(\d+)/m.exec(show.parameters ?? "")?.[1]) || null,
@@ -258,10 +264,14 @@ function localInfo(snap: Snapshot, model: InstalledModel): LocalModelInfo {
 }
 
 /** Installed chat models, shaped as catalog entries. [] when local models are off. */
-export async function listOllamaChatModels(): Promise<OpenRouterModel[]> {
+export async function listOllamaChatModels({
+  localOnly = false,
+}: { localOnly?: boolean } = {}): Promise<OpenRouterModel[]> {
   const snap = await snapshot()
   if (!snap) return []
-  const chat = snap.models.filter((m) => m.kind === "chat")
+  const chat = snap.models.filter(
+    (m) => m.kind === "chat" && (!localOnly || !m.remote)
+  )
   const names = displayNames(chat)
   const window = resolveOllamaContextWindow()
   const host = hostLabel(snap.baseUrl)

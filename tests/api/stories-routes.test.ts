@@ -40,6 +40,8 @@ const ROW = {
   tintAuto: true,
 }
 
+const engine = { enabled: true, agentModelId: "author/agent" }
+
 const listStories = mock(async (_options: unknown) => ({
   stories: [{ ...ROW }],
   hasMore: false,
@@ -149,6 +151,24 @@ describe("PATCH /api/stories/:storyId", () => {
     expect(db.argsOf(0, "set")?.[0]).toMatchObject({ genre: "western" })
   })
 
+  test("a partial feature save preserves the agent config", async () => {
+    const world = { enabled: true, pacing: "A day per journey." }
+    const featuresJson = JSON.stringify({ world, engine })
+    db.next([{ featuresJson: JSON.stringify({ engine }) }])
+    db.next([{ ...ROW, featuresJson }])
+
+    const res = await item.PATCH(
+      request("PATCH", { features: { world } }),
+      params
+    )
+
+    expect(res.status).toBe(200)
+    expect(db.argsOf(1, "set")?.[0]).toMatchObject({ featuresJson })
+    expect(
+      storyWriteOutput.parse((await res.json()).data).record.features
+    ).toEqual({ world, engine })
+  })
+
   test("a blank title is a 400 with the old sentence", async () => {
     const res = await item.PATCH(request("PATCH", { title: " " }), params)
     expect(res.status).toBe(400)
@@ -182,13 +202,14 @@ describe("DELETE /api/stories/:storyId", () => {
 
 describe("PATCH /api/stories/:storyId/tint", () => {
   test("clamps and writes the tint", async () => {
+    db.next([ROW])
     db.next([{ ...ROW, tintHue: 10 }])
     const res = await tint.PATCH(
       request("PATCH", { hue: 370, strength: -1 }),
       params
     )
     expect(res.status).toBe(200)
-    expect(db.argsOf(0, "set")?.[0]).toMatchObject({
+    expect(db.argsOf(1, "set")?.[0]).toMatchObject({
       tintHue: 10,
       tintStrength: 0,
     })
@@ -203,6 +224,7 @@ describe("PATCH /api/stories/:storyId/tint", () => {
 
 describe("PATCH /api/stories/:storyId/tint/auto", () => {
   test("moves only the flag", async () => {
+    db.next([ROW])
     db.next([{ ...ROW, tintAuto: false }])
     const res = await tintAuto.PATCH(request("PATCH", { auto: false }), params)
     expect(res.status).toBe(200)
@@ -256,14 +278,22 @@ describe("POST /api/stories/:storyId/duplicate", () => {
 
 describe("PATCH /api/stories/:storyId/generation-settings", () => {
   test("writes the patch and answers null", async () => {
-    db.next([ROW])
+    db.next([{ ...ROW, featuresJson: JSON.stringify({ engine }) }])
     const res = await generationSettings.PATCH(
       request("PATCH", { temperature: 0.7 }),
       params
     )
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, data: null })
-    expect(bus.events[0]).toMatchObject({ op: "upsert", origin: "phone-1" })
+    expect(db.argsOf(0, "set")?.[0]).toEqual({
+      temperature: 0.7,
+      updatedAt: expect.anything(),
+    })
+    expect(bus.events[0]).toMatchObject({
+      op: "upsert",
+      origin: "phone-1",
+      data: { features: { engine } },
+    })
   })
 
   test("a context window off the ladder is a 400", async () => {

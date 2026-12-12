@@ -59,10 +59,19 @@ const SHOW: Record<string, unknown> = {
   },
   "qwen3-embedding:4b": { capabilities: ["embedding"] },
   tev1: { capabilities: ["decision"], model_info: {} },
+  "gemma4:cloud": { capabilities: ["completion"] },
+  "remote-alias:latest": {
+    capabilities: ["completion"],
+    remote_model: "gemma4:31b",
+    remote_host: "https://ollama.com",
+  },
 }
 
 /** A host with three chat-capable models, an embedder and a decision model. */
-function stubHost(chat?: (body: Record<string, unknown>) => Response) {
+function stubHost(
+  chat?: (body: Record<string, unknown>) => Response,
+  extraModels: string[] = []
+) {
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const url = String(input)
     calls.push({ url, init })
@@ -79,6 +88,7 @@ function stubHost(chat?: (body: Record<string, unknown>) => Response) {
           { name: "gemma4:12b-mlx", digest: "b", details: {} },
           { name: "qwen3-embedding:4b", digest: "c", details: {} },
           { name: "tev1", digest: "d", details: {} },
+          ...extraModels.map((name) => ({ name, digest: name })),
         ],
       })
     }
@@ -114,6 +124,17 @@ afterEach(() => {
 })
 
 describe("the local catalog", () => {
+  test("local-only callers cannot send prompts to Ollama Cloud or a remote alias", async () => {
+    stubHost(undefined, ["gemma4:cloud", "remote-alias:latest"])
+    const all = await ollama.listOllamaChatModels()
+    expect(all.map((m) => m.id)).toContain("ollama:remote-alias:latest")
+    const local = await ollama.listOllamaChatModels({ localOnly: true })
+    expect(local.map((m) => m.id)).toEqual([
+      "ollama:gemma4:12b-mlx",
+      "ollama:qwen3.8:27b-mlx",
+    ])
+  })
+
   test("offers chat models as catalog entries and leaves the embedder out", async () => {
     stubHost()
     const models = await ollama.listOllamaChatModels()

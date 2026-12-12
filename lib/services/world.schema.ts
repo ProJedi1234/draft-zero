@@ -49,6 +49,22 @@ export const worldFeature = z.object({
     .default(""),
 })
 
+const engineFeature = z.object({
+  enabled: z
+    .boolean()
+    .default(false)
+    .describe("Run the story engine for this story."),
+  agentModelId: z
+    .string()
+    .trim()
+    .min(1, "Agent model id can't be empty.")
+    .nullable()
+    .default(null)
+    .describe(
+      "Model id for the story agent. Null follows the effective narrator model."
+    ),
+})
+
 /**
  * Every per-story feature flag. Each later feature adds one optional key here,
  * so a story that predates it parses with the feature absent, meaning off.
@@ -56,6 +72,7 @@ export const worldFeature = z.object({
 export const storyFeatures = z.object({
   world: worldFeature.optional(),
   cards: cardsFeature.optional(),
+  engine: engineFeature.optional(),
 })
 
 export const storyFeaturesPatch = z.object({
@@ -69,6 +86,22 @@ export const storyFeaturesPatch = z.object({
     .object({
       enabled: cardsFeature.shape.enabled.removeDefault().optional(),
       instructions: cardsFeature.shape.instructions.removeDefault().optional(),
+    })
+    .optional(),
+  engine: z
+    .object({
+      enabled: engineFeature.shape.enabled
+        .removeDefault()
+        .optional()
+        .describe(
+          "Turn the story engine on or off. Turning it off keeps the agent model choice."
+        ),
+      agentModelId: engineFeature.shape.agentModelId
+        .removeDefault()
+        .optional()
+        .describe(
+          "Agent model id. Pass null to follow the effective narrator model."
+        ),
     })
     .optional(),
 })

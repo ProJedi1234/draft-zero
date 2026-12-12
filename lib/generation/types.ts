@@ -142,6 +142,8 @@ export interface GenerationUsage {
   costUsd: number | null
   /** Prompt tokens served from cache. A subset of promptTokens, not an addition. */
   cachedPromptTokens: number | null
+  /** Prompt tokens written to the provider cache. Null when not reported. */
+  cacheWriteTokens: number | null
   /** Upstream split, for the "why was this expensive" breakdown only. */
   upstreamPromptCostUsd: number | null
   upstreamCompletionCostUsd: number | null

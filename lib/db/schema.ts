@@ -15,8 +15,10 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core"
 
 import type { WorldPatchSource } from "@/lib/services/world.schema"
@@ -120,6 +122,41 @@ export const stories = pgTable("stories", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 })
+
+/**
+ * Story modules, one row per installed module. `manifest_json` is the validated
+ * manifest (lib/generation/engine/modules/manifest.ts), stored whole so a
+ * module reads back exactly as installed; `module_id` and `version` copy it
+ * for the key and listings. Not journaled: module changes are not undoable.
+ */
+export const storyModules = pgTable(
+  "story_modules",
+  {
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    moduleId: text("module_id").notNull(),
+    version: text("version").notNull(),
+    manifestJson: text("manifest_json").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    installedAt: text("installed_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.storyId, table.moduleId] })]
+)
+
+// Survives process restarts and undo, so replaying an engine start cannot
+// publish a second passage or spend a second round of provider calls.
+export const engineTurns = pgTable(
+  "engine_turns",
+  {
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    turnId: text("turn_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.storyId, table.turnId] })]
+)
 
 /**
  * The composer's unsent state, one row per story — what lets a draft typed on
@@ -239,6 +276,25 @@ export const storyEntries = pgTable(
     index("story_entries_story_live_idx")
       .on(table.storyId, table.position, table.variantIndex)
       .where(sql`"deleted_at" is null`),
+  ]
+)
+
+export const engineStateEffects = pgTable(
+  "engine_state_effects",
+  {
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    runId: text("run_id").notNull(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => storyEntries.id, { onDelete: "cascade" }),
+    variantGroupId: text("variant_group_id").notNull(),
+    opsJson: text("ops_json").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.storyId, table.runId] }),
+    uniqueIndex("engine_state_effects_entry_idx").on(table.entryId),
   ]
 )
 
@@ -423,6 +479,8 @@ export const generationCalls = pgTable(
      * said nothing, which is different from "none were cached".
      */
     cachedPromptTokens: integer("cached_prompt_tokens"),
+    /** Prompt tokens written to the provider cache, when reported. */
+    cacheWriteTokens: integer("cache_write_tokens"),
     /** Total, USD. NULL until known; stays NULL on a call we never priced. */
     costUsd: numeric("cost_usd", { precision: 20, scale: 12 }),
     /**
@@ -508,6 +566,7 @@ export const lorebookEntries = pgTable(
   "lorebook_entries",
   {
     id: text("id").primaryKey(),
+    stateIncarnation: uuid("state_incarnation").notNull().defaultRandom(),
     /** Lore is scoped to one story; there is no global lorebook. */
     storyId: text("story_id")
       .notNull()

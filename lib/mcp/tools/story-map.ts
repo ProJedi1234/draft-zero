@@ -69,7 +69,7 @@ const outputSchema = z.object({
       "Index only — names and triggers, no content. Use lore_get for a body."
     ),
   features: storyFeatures.describe(
-    "Per-story features. An absent feature is off. Change them with update_story."
+    "Per-story features, including the story engine and its agent model. An absent feature is off. Change them with update_story."
   ),
   firstPosition: z.number().int().describe("Lowest live slot; -1 when empty."),
   lastPosition: z.number().int().describe("Highest live slot; -1 when empty."),
@@ -97,7 +97,7 @@ const outputSchema = z.object({
       temperature: z.number(),
     })
     .describe(
-      "The settings it generates under: the followed profile's, or its own when Custom. Change them with update_story."
+      "Narrator settings from the followed profile or the story's Custom settings. Change them with update_story."
     ),
 })
 

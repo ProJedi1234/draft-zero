@@ -32,6 +32,13 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  {
+    // Module scripts declare `function run(input)` for the script host to call.
+    files: ["examples/modules/*/scripts/*.js"],
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["warn", { varsIgnorePattern: "^run$" }],
+    },
+  },
 ]);
 
 export default eslintConfig;

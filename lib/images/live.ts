@@ -387,6 +387,7 @@ async function finishImageRun(
               reasoningTokens: 0,
               costUsd: final.usage.costUsd,
               cachedPromptTokens: null,
+              cacheWriteTokens: null,
               upstreamPromptCostUsd: null,
               upstreamCompletionCostUsd: null,
               isByok: null,

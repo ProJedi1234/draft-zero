@@ -277,13 +277,14 @@ describe("updateStoryMeta", () => {
 
 describe("updateStoryTint", () => {
   test("wraps the hue, clamps the strength and sets the flag", async () => {
+    db.next([row()])
     db.next([row({ tintHue: 40 })])
     const result = await stories.updateStoryTint(
       { id: STORY, patch: { hue: 400.4, strength: 3, auto: false } },
       CTX
     )
     expect(result.ok).toBe(true)
-    expect(db.argsOf(0, "set")?.[0]).toMatchObject({
+    expect(db.argsOf(1, "set")?.[0]).toMatchObject({
       tintHue: 40,
       tintStrength: 1,
       tintAuto: false,
@@ -295,8 +296,9 @@ describe("updateStoryTint", () => {
     for (const hue of [null, Number.NaN]) {
       db.reset()
       db.next([row()])
+      db.next([row()])
       await stories.updateStoryTint({ id: STORY, patch: { hue } }, CTX)
-      const set = db.argsOf(0, "set")?.[0] as Record<string, unknown>
+      const set = db.argsOf(1, "set")?.[0] as Record<string, unknown>
       expect(set.tintHue).toBeNull()
       expect(Object.keys(set).sort()).toEqual(["tintHue", "updatedAt"])
     }
@@ -328,13 +330,14 @@ describe("updateStoryTint", () => {
 
 describe("setStoryTintAuto", () => {
   test("writes only the flag and the version", async () => {
+    db.next([row()])
     db.next([row({ tintAuto: false })])
     const result = await stories.setStoryTintAuto(
       { id: STORY, auto: false },
       CTX
     )
     expect(result.ok && result.data.record.tintAuto).toBe(false)
-    const set = db.argsOf(0, "set")?.[0] as Record<string, unknown>
+    const set = db.argsOf(1, "set")?.[0] as Record<string, unknown>
     expect(Object.keys(set).sort()).toEqual(["tintAuto", "updatedAt"])
     expect(bus.events).toEqual(upsertEvents(STORY, STORY))
   })
@@ -404,6 +407,7 @@ describe("duplicateStory", () => {
     db.next([])
     db.next([])
     db.next([])
+    db.next([])
 
     const result = await stories.duplicateStory(
       { id: STORY, copyId: COPY },
@@ -421,6 +425,8 @@ describe("duplicateStory", () => {
       "insert",
       "insert",
       "insert",
+      "insert",
+      "select",
       "insert",
     ])
     expect(db.argsOf(7, "values")?.[0]).toMatchObject({
@@ -483,6 +489,7 @@ describe("duplicateStory", () => {
       "insert",
       "insert",
       "insert",
+      "insert",
     ])
   })
 
@@ -535,7 +542,7 @@ describe("duplicateStory", () => {
     expect(db.statements).toEqual([])
   })
 
-  test("an empty story copies only its row", async () => {
+  test("a full copy of an empty story skips passage state", async () => {
     db.next([row()])
     noCardHistory()
     db.next([])
@@ -551,6 +558,7 @@ describe("duplicateStory", () => {
       "select",
       "select",
       "select",
+      "insert",
       "insert",
     ])
   })
@@ -865,6 +873,7 @@ test("story features persist as JSON, return in the record and ride the sync bus
   const current = {
     world: { enabled: true, pacing: "" },
     cards: { enabled: true, instructions: "Track locations." },
+    engine: { enabled: true, agentModelId: "author/agent" },
   }
   const features = {
     ...current,
@@ -885,4 +894,61 @@ test("story features persist as JSON, return in the record and ride the sync bus
     featuresJson: JSON.stringify(features),
   })
   expect(bus.events[0]).toMatchObject({ data: { features } })
+})
+
+test.each([
+  [null, { enabled: true }, { enabled: true, agentModelId: null }],
+  [
+    { enabled: true, agentModelId: "author/agent" },
+    { enabled: false, agentModelId: undefined },
+    { enabled: false, agentModelId: "author/agent" },
+  ],
+  [
+    { enabled: true, agentModelId: "author/agent" },
+    { agentModelId: null },
+    { enabled: true, agentModelId: null },
+  ],
+] as const)(
+  "merges engine config %j with %j",
+  async (current, engine, expected) => {
+    const features = { engine: expected }
+    db.next([
+      row({ featuresJson: current && JSON.stringify({ engine: current }) }),
+    ])
+    const disabling = current?.enabled && !expected.enabled
+    if (disabling) db.next([])
+    db.next([row({ featuresJson: JSON.stringify(features) })])
+
+    const result = await stories.updateStoryMeta(
+      { id: STORY, patch: { features: { engine } } },
+      CTX
+    )
+
+    expect(result.ok && result.data.record.features).toEqual(features)
+    const set = db.argsOf(disabling ? 2 : 1, "set")?.[0] as {
+      featuresJson: string
+    }
+    expect(JSON.parse(set.featuresJson)).toEqual(
+      disabling
+        ? { ...features, internalTintEpoch: expect.any(String) }
+        : features
+    )
+    expect(set).toMatchObject({
+      updatedAt: expect.anything(),
+    })
+  }
+)
+
+test("rejects a blank agent model before writing", async () => {
+  const result = await stories.updateStoryMeta(
+    { id: STORY, patch: { features: { engine: { agentModelId: " " } } } },
+    CTX
+  )
+
+  expect(result).toEqual({
+    ok: false,
+    code: "invalid",
+    error: "Agent model id can't be empty.",
+  })
+  expect(db.statements).toEqual([])
 })

@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "id": "physiology",
+  "version": "1.0.0",
+  "name": "Body and weather",
+  "description": "Tracks hunger, thirst, fatigue and warmth. Time comes only from the Living World's minutes for each finished turn; the surroundings set the rates.\nMeals bought or eaten through the economy module feed the player.",
+  "permissions": [
+    "state.read",
+    "state.write",
+    "world.read",
+    "narration.direct"
+  ],
+  "resources": [
+    {
+      "path": "rates.json",
+      "mediaType": "application/json",
+      "file": "rates.json"
+    }
+  ],
+  "skills": [
+    {
+      "id": "body",
+      "name": "Keeping the body honest",
+      "description": "When to update the surroundings and how to read the body.",
+      "file": "skills/body.md"
+    }
+  ],
+  "scripts": [
+    {
+      "id": "tick",
+      "runtime": "javascript",
+      "entry": "scripts/tick.js",
+      "permissions": ["state.read", "state.write", "world.read"]
+    },
+    {
+      "id": "nourish",
+      "runtime": "javascript",
+      "entry": "scripts/nourish.js",
+      "permissions": ["state.read", "state.write"]
+    },
+    {
+      "id": "status",
+      "runtime": "javascript",
+      "entry": "scripts/status.js",
+      "permissions": ["state.read", "narration.direct"]
+    }
+  ],
+  "state": [
+    {
+      "key": "body",
+      "scope": "story",
+      "description": "Needs from 0 to 100, kept fractional so short turns add up. Warmth 50 is comfortable.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "hunger": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "thirst": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "fatigue": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "warmth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": ["hunger", "thirst", "fatigue", "warmth"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "key": "environment",
+      "scope": "story",
+      "description": "The surroundings that set how fast needs change.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "climate": {
+            "type": "string",
+            "enum": ["mild", "hot", "cold", "freezing", "wet"]
+          },
+          "sheltered": {
+            "type": "boolean"
+          },
+          "exertion": {
+            "type": "string",
+            "enum": ["resting", "sleeping", "light", "heavy"]
+          }
+        },
+        "required": ["climate", "sheltered", "exertion"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "status",
+      "description": "Show the player's needs, the current surroundings and the words that describe how they feel.",
+      "stages": ["input", "output"],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "permissions": ["state.read"],
+      "handler": {
+        "kind": "script",
+        "script": "status"
+      }
+    },
+    {
+      "name": "set_surroundings",
+      "description": "Record the climate, whether the player is under shelter, and how hard they are working. Call it when the scene changes, before narration.",
+      "stages": ["input"],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "object",
+            "properties": {
+              "climate": {
+                "type": "string",
+                "enum": ["mild", "hot", "cold", "freezing", "wet"]
+              },
+              "sheltered": {
+                "type": "boolean"
+              },
+              "exertion": {
+                "type": "string",
+                "enum": ["resting", "sleeping", "light", "heavy"]
+              }
+            },
+            "required": ["climate", "sheltered", "exertion"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["value"],
+        "additionalProperties": false
+      },
+      "permissions": ["state.write"],
+      "handler": {
+        "kind": "builtin",
+        "name": "state.set"
+      },
+      "config": {
+        "key": "environment"
+      }
+    }
+  ],
+  "hooks": [
+    {
+      "id": "elapse",
+      "event": "turn.finish",
+      "target": {
+        "kind": "script",
+        "script": "tick"
+      },
+      "permissions": ["state.read", "state.write", "world.read"]
+    },
+    {
+      "id": "describe",
+      "event": "turn.beforeWrite",
+      "target": {
+        "kind": "script",
+        "script": "status"
+      },
+      "permissions": ["state.read", "narration.direct"]
+    },
+    {
+      "id": "fed_on_purchase",
+      "event": "module.event",
+      "topic": "economy.purchased",
+      "from": "economy",
+      "target": {
+        "kind": "script",
+        "script": "nourish"
+      },
+      "permissions": ["state.read", "state.write"]
+    },
+    {
+      "id": "fed_from_pack",
+      "event": "module.event",
+      "topic": "economy.consumed",
+      "from": "economy",
+      "target": {
+        "kind": "script",
+        "script": "nourish"
+      },
+      "permissions": ["state.read", "state.write"]
+    }
+  ]
+}

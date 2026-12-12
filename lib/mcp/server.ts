@@ -22,6 +22,13 @@ import type {
 import { registerContextBreakdown } from "@/lib/mcp/tools/context-breakdown"
 import { registerEdit } from "@/lib/mcp/tools/edit"
 import { registerListStories } from "@/lib/mcp/tools/list-stories"
+import {
+  registerEngineState,
+  registerModules,
+  registerModuleWrite,
+  registerTestModule,
+  registerUninstallModule,
+} from "@/lib/mcp/tools/modules"
 import { registerLoreGet, registerLoreWrite } from "@/lib/mcp/tools/lore"
 import {
   registerDeleteProfile,
@@ -59,7 +66,9 @@ Start with story_map — it fits a whole story's shape in a few hundred tokens. 
 
 Positions are the shared handle. Passages and images draw from one per-story counter, every result cites the positions it covers, and every read and write takes them. Reads default to the tail of the manuscript; ask for a range only when you need older material.
 
-Results are compact on purpose: lists give ids and counts, searches give snippets. Fetch the full text of a passage only when you are about to use it.`
+Results are compact on purpose: lists give ids and counts, searches give snippets. Fetch the full text of a passage only when you are about to use it.
+
+Story modules program engine turns. Inspect them with modules and engine_state, dry-run a change with test_module, then apply it with module_write.`
 
 /**
  * Tool registration order, which is the order `tools/list` reports and the
@@ -75,6 +84,9 @@ const REGISTRARS: readonly RegisterTool[] = [
   registerSearch,
   registerLoreGet,
   registerWorldState,
+  registerModules,
+  registerEngineState,
+  registerTestModule,
   registerUsage,
   registerContextBreakdown,
   registerProfiles,
@@ -87,14 +99,16 @@ const REGISTRARS: readonly RegisterTool[] = [
   registerLoreWrite,
   registerWorldPatch,
   registerUpdateStory,
+  registerModuleWrite,
   registerSaveProfile,
   // Destroy
   registerDeleteStory,
+  registerUninstallModule,
   registerDeleteProfile,
 ]
 
 /**
- * The `tools/list` answer is a build-time constant — the same 20 declarations
+ * The `tools/list` answer is a build-time constant — the same 25 declarations
  * every request — so it is worth caching client-side. `private` because a
  * single-user LAN app has no shared cache to populate.
  *

@@ -81,7 +81,7 @@ function cardRows(db: DrizzleTx, filter: SQL | undefined, pattern?: string) {
 
 type JoinedRow = Awaited<ReturnType<typeof cardRows>>[number]
 
-function foldRows(joined: readonly JoinedRow[]) {
+function foldRows(joined: readonly JoinedRow[], beforePosition?: number) {
   const storyVersion = joined[0]?.storyVersion ?? ""
   const base = new Map<string, CardRow>()
   const revisions: LoreRevision[] = []
@@ -114,7 +114,14 @@ function foldRows(joined: readonly JoinedRow[]) {
     rows,
     revisions,
     entries,
-    cards: foldCards(rows, revisions, entries, storyVersion),
+    cards: foldCards(
+      rows,
+      revisions,
+      beforePosition === undefined
+        ? entries
+        : entries.filter((entry) => entry.position < beforePosition),
+      storyVersion
+    ),
     storyVersion,
   }
 }
@@ -132,6 +139,24 @@ export async function readCard(db: DrizzleDb, id: string) {
     async (tx) =>
       foldRows(await cardRows(tx, eq(lorebookEntries.id, id))).cards[0] ?? null
   )
+}
+
+/** Keep card identity stable through revisions and distinct across deletions. */
+export async function readLiveLoreEntities(
+  tx: DrizzleTx,
+  storyId: string,
+  beforePosition?: number
+) {
+  const rows = await cardRows(tx, eq(stories.id, storyId))
+  const live = new Set(
+    foldRows(rows, beforePosition).cards.map((card) => card.id)
+  )
+  const identities = new Map<string, string>()
+  for (const { card } of rows) {
+    if (card && live.has(card.id))
+      identities.set(card.id, card.stateIncarnation)
+  }
+  return identities
 }
 
 /** Every writer takes this lock before inspecting state a card pass can change. */

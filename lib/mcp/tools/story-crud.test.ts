@@ -279,7 +279,7 @@ describe("duplicate_story", () => {
       structuredContent: { id: string; title: string; sourceId: string }
     }
 
-    expect(roots()).toEqual([...Array(7).fill("select"), "insert"])
+    expect(roots()).toEqual([...Array(7).fill("select"), "insert", "insert"])
     expect(result.isError).toBeUndefined()
     expect(copyId()).not.toBe("story-1")
     expect(result.structuredContent).toEqual({
@@ -304,9 +304,8 @@ describe("duplicate_story", () => {
       makeCtx()
     )) as { structuredContent: { id: string; title: string } }
 
-    // One insert, no follow-up rename: a rename that failed after the copy
-    // was published would read as an error, and a retry would copy again.
-    expect(roots()).toEqual([...Array(7).fill("select"), "insert"])
+    // A separate rename after publication would leave a copy behind on failure.
+    expect(roots()).toEqual([...Array(7).fill("select"), "insert", "insert"])
     expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       title: "Road Not Taken",
     })
@@ -605,6 +604,41 @@ describe("update_story generation", () => {
         storyId: STORY,
         title: "Renamed",
         settings: { model: "moonshotai/kimi-k3" },
+      },
+      makeCtx()
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toContain("~moonshotai/kimi-latest")
+    expect(db.statements).toEqual([])
+    expect(bus.events).toEqual([])
+  })
+
+  test("configures the agent without writing narrator model or profile columns", async () => {
+    const engine = { enabled: true, agentModelId: "~moonshotai/kimi-latest" }
+    const featuresJson = JSON.stringify({ engine })
+    db.next([STORY_ROW])
+    db.next([{ ...STORY_ROW, featuresJson }])
+
+    const result = await handler()(
+      { storyId: STORY, features: { engine } },
+      makeCtx()
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(roots()).toEqual(["select", "update"])
+    expect(updateSet(1)).toEqual({ featuresJson })
+    expect(result.structuredContent.changed).toEqual(["features"])
+  })
+
+  test("an unknown agent model is refused before writing metadata", async () => {
+    const result = await handler()(
+      {
+        storyId: STORY,
+        title: "Renamed",
+        features: {
+          engine: { enabled: true, agentModelId: "moonshotai/kimi-k3" },
+        },
       },
       makeCtx()
     )

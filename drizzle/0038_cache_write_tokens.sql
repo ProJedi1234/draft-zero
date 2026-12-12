@@ -1,0 +1,1 @@
+ALTER TABLE "generation_calls" ADD COLUMN "cache_write_tokens" integer;

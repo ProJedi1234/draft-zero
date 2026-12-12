@@ -409,6 +409,7 @@ function toUsage(
     reasoningTokens: 0,
     costUsd: usage.cost ?? null,
     cachedPromptTokens: null,
+    cacheWriteTokens: null,
     upstreamPromptCostUsd: null,
     upstreamCompletionCostUsd: null,
     isByok: null,

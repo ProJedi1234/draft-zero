@@ -3,8 +3,14 @@
 // or an MCP tool alike.
 import "server-only"
 
-import { and, asc, eq, isNull } from "drizzle-orm"
+import { and, asc, eq, isNull, sql } from "drizzle-orm"
 
+import {
+  atmosphereEpoch,
+  projectAtmospheres,
+  usesEngineAtmosphere,
+  withAtmosphereEpoch,
+} from "@/lib/db/atmosphere"
 import { getDb, type DrizzleDb, type DrizzleTx } from "@/lib/db/client"
 import { nextStoryPosition } from "@/lib/db/entry-writes"
 import { toProfileSettings } from "@/lib/db/mappers"
@@ -24,10 +30,13 @@ import {
   modelProfiles,
   stories,
   storyEntries,
+  storyModules,
   type StoryRow,
   worldPatches,
 } from "@/lib/db/schema"
 import { storyVersionBump } from "@/lib/db/story-version"
+import { copyEngineState } from "@/lib/generation/engine/state/storage"
+import { listOllamaChatModels } from "@/lib/generation/ollama"
 import { discardStoryRun } from "@/lib/generation/live"
 import {
   customColumnsFromSettings,
@@ -68,17 +77,20 @@ import {
   type UpdateStoryTintInput,
 } from "@/lib/services/stories.schema"
 import { toStoryRecord, type StoryRecord } from "@/lib/store/records"
-import { clampLoreBudget } from "@/lib/types"
+import { clampLoreBudget, isLocalModelId } from "@/lib/types"
 
 /**
- * The client projection of a row an UPDATE/INSERT just returned. Every field
- * but one comes from RETURNING — that row and its version are one fact from one
- * statement. The word count is the exception: it is a SQL aggregate over the
- * manuscript, so it takes a second, story-scoped read.
+ * Keep the written metadata and version from RETURNING. The manuscript read
+ * supplies the word count and, at the same version, the effective engine tint.
  */
 async function recordFor(row: StoryRow): Promise<StoryRecord> {
-  const counted = await listStoryRecords({ storyId: row.id })
-  return toStoryRecord(row, counted[0]?.row.wordCount ?? 0)
+  const [counted] = await listStoryRecords({ storyId: row.id })
+  const record = toStoryRecord(row, counted?.row.wordCount ?? 0)
+  if (usesEngineAtmosphere(row) && counted?.version === row.updatedAt) {
+    record.tintHue = counted.row.tintHue
+    record.tintStrength = counted.row.tintStrength
+  }
+  return record
 }
 
 /** pg 23505, anywhere on the cause chain drizzle wraps driver errors in. */
@@ -226,12 +238,23 @@ export async function updateStoryMeta(
     return row
   }
   const featuresPatch = patch.features
+  const enginePatch = featuresPatch?.engine
+  const agentModel = enginePatch?.agentModelId
+  if (agentModel && isLocalModelId(agentModel)) {
+    const installed = await listOllamaChatModels({ localOnly: true })
+    if (!installed.some((model) => model.id === agentModel)) {
+      return fail(
+        "invalid",
+        "Choose an installed local Ollama model for the story agent."
+      )
+    }
+  }
   const updated =
     featuresPatch === undefined
       ? await update(db)
       : await db.transaction(async (tx) => {
           const [row] = await tx
-            .select({ featuresJson: stories.featuresJson })
+            .select()
             .from(stories)
             .where(eq(stories.id, id))
             .for("update")
@@ -247,11 +270,34 @@ export async function updateStoryMeta(
               featuresPatch.cards === undefined
                 ? current.cards
                 : { ...current.cards, ...featuresPatch.cards },
+            engine:
+              enginePatch === undefined
+                ? current.engine
+                : {
+                    enabled: enginePatch.enabled ?? current.engine?.enabled,
+                    agentModelId:
+                      enginePatch.agentModelId === undefined
+                        ? current.engine?.agentModelId
+                        : enginePatch.agentModelId,
+                  },
           })
           if (merged.cards?.enabled && !current.cards?.enabled) {
             values.cardsSincePosition = (await nextStoryPosition(tx, id)) - 1
           }
           values.featuresJson = JSON.stringify(merged)
+          let epoch = atmosphereEpoch(row.featuresJson)
+          if (usesEngineAtmosphere(row) && !merged.engine?.enabled) {
+            const [visible] = await projectAtmospheres(tx, [row])
+            values.tintHue = visible!.tintHue
+            values.tintStrength = visible!.tintStrength
+            epoch = crypto.randomUUID()
+          }
+          if (epoch) {
+            values.featuresJson = withAtmosphereEpoch(
+              values.featuresJson,
+              epoch
+            )
+          }
           return update(tx)
         })
 
@@ -292,16 +338,27 @@ export async function updateStoryTint(
       : Math.min(1, Math.max(0, patch.strength))
 
   const db = await getDb()
-  const [updated] = await db
-    .update(stories)
-    .set({
-      tintHue: hue,
-      ...(strength === undefined ? {} : { tintStrength: strength }),
-      ...(patch.auto === undefined ? {} : { tintAuto: patch.auto }),
-      updatedAt: storyVersionBump(new Date().toISOString()),
-    })
-    .where(eq(stories.id, id))
-    .returning()
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(stories)
+      .where(eq(stories.id, id))
+      .for("update")
+    if (!row) return undefined
+    const overrides = await pinEngineTint(tx, row)
+    const [changed] = await tx
+      .update(stories)
+      .set({
+        ...overrides,
+        tintHue: hue,
+        ...(strength === undefined ? {} : { tintStrength: strength }),
+        ...(patch.auto === undefined ? {} : { tintAuto: patch.auto }),
+        updatedAt: storyVersionBump(new Date().toISOString()),
+      })
+      .where(eq(stories.id, id))
+      .returning()
+    return changed
+  })
 
   if (!updated) return fail("not_found", "Story not found.")
 
@@ -328,20 +385,41 @@ export async function setStoryTintAuto(
   const { id, auto } = parsed.data
 
   const db = await getDb()
-  const [updated] = await db
-    .update(stories)
-    .set({
-      tintAuto: auto,
-      updatedAt: storyVersionBump(new Date().toISOString()),
-    })
-    .where(eq(stories.id, id))
-    .returning()
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(stories)
+      .where(eq(stories.id, id))
+      .for("update")
+    if (!row) return undefined
+    const overrides = auto ? {} : await pinEngineTint(tx, row)
+    const [changed] = await tx
+      .update(stories)
+      .set({
+        ...overrides,
+        tintAuto: auto,
+        updatedAt: storyVersionBump(new Date().toISOString()),
+      })
+      .where(eq(stories.id, id))
+      .returning()
+    return changed
+  })
 
   if (!updated) return fail("not_found", "Story not found.")
 
   const record = await recordFor(updated)
   commitStoryUpsert(record, ctx.origin)
   return ok({ record })
+}
+
+async function pinEngineTint(tx: DrizzleTx, row: StoryRow) {
+  if (!usesEngineAtmosphere(row)) return {}
+  const [visible] = await projectAtmospheres(tx, [row])
+  return {
+    featuresJson: withAtmosphereEpoch(row.featuresJson, crypto.randomUUID()),
+    tintHue: visible!.tintHue,
+    tintStrength: visible!.tintStrength,
+  }
 }
 
 /**
@@ -448,6 +526,10 @@ export async function duplicateStory(
         })
         // The lorebook is per-story, so a copy needs its own copy of the lore.
         const loreIds = new Map<string, string>()
+        const entityCopies = new Map<
+          string,
+          { id: string; incarnation: string }
+        >()
         const copiedRevisions = new Set(
           revisions
             .filter((revision) => entryIds.has(revision.entryId))
@@ -466,11 +548,17 @@ export async function duplicateStory(
             return []
 
           const loreId = crypto.randomUUID()
+          const stateIncarnation = crypto.randomUUID()
           loreIds.set(entry.id, loreId)
+          entityCopies.set(entry.stateIncarnation, {
+            id: loreId,
+            incarnation: stateIncarnation,
+          })
           return [
             {
               ...entry,
               id: loreId,
+              stateIncarnation,
               storyId: copyId,
               anchorEntryId,
               createdAt: now,
@@ -533,6 +621,28 @@ export async function duplicateStory(
           await tx.insert(loreDismissals).values(dismissalRows)
         if (patchRows.length > 0)
           await tx.insert(worldPatches).values(patchRows)
+        if (scope !== "opening" && entryIds.size > 0)
+          await copyEngineState(tx, {
+            sourceId: id,
+            copyId,
+            entryIds,
+            entityCopies,
+          })
+        // Keep older manifests available for repair in the copy.
+        await tx.insert(storyModules).select(
+          tx
+            .select({
+              storyId: sql<string>`${copyId}`.as("story_id"),
+              moduleId: storyModules.moduleId,
+              version: storyModules.version,
+              manifestJson: storyModules.manifestJson,
+              enabled: storyModules.enabled,
+              installedAt: storyModules.installedAt,
+              updatedAt: storyModules.updatedAt,
+            })
+            .from(storyModules)
+            .where(eq(storyModules.storyId, id))
+        )
         return ok(row)
       },
       { isolationLevel: "repeatable read" }

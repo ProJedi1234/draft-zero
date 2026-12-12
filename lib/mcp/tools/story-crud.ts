@@ -216,7 +216,7 @@ const updateInput = z.object({
   features: storyFeaturesPatch
     .optional()
     .describe(
-      "Per-story feature settings. Only the fields you pass change; story_map shows the current ones."
+      "Per-story features, including story engine activation and its agent model. Only the fields you pass change; story_map shows the current ones."
     ),
   profile: z
     .string()
@@ -317,7 +317,7 @@ export const registerUpdateStory: RegisterTool = (server) => {
     {
       title: "Update story",
       description:
-        "Change a story's title, description, genre, memory, author's note or system prompt — the same fields create_story takes — its features such as the living world, and which model writes it: follow a profile, or set a model and settings of its own. Only the fields you pass move. Synced to open browsers.",
+        "Change a story's metadata, features, or narrator settings. Set features.engine to configure the story agent, and use profile or settings for the narrator. Only the fields you pass change.",
       inputSchema: updateInput,
       outputSchema: updateOutput,
       annotations: {
@@ -342,6 +342,10 @@ export const registerUpdateStory: RegisterTool = (server) => {
           )
         }
 
+        const agentModelId = fields.features?.engine?.agentModelId
+        if (agentModelId != null) {
+          checkModel(await loadModelCatalog(), agentModelId)
+        }
         const move = await planGenerationMove(profile, settings)
 
         const patch: UpdateStoryMetaInput["patch"] = {}

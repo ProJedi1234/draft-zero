@@ -24,7 +24,10 @@ type FakeStory = {
   images: unknown[]
   wordCount: number
   profileId: string | null
-  features: { world?: { enabled: boolean; pacing: string } }
+  features: {
+    world?: { enabled: boolean; pacing: string }
+    engine?: { enabled: boolean; agentModelId: string | null }
+  }
   settings: {
     modelId: string
     thinking: string
@@ -100,7 +103,10 @@ function fakeStory(overrides: Partial<FakeStory> = {}): FakeStory {
     images: [{}, {}],
     wordCount: 4200,
     profileId: null,
-    features: { world: { enabled: true, pacing: "A day per journey." } },
+    features: {
+      world: { enabled: true, pacing: "A day per journey." },
+      engine: { enabled: true, agentModelId: "~moonshotai/kimi-latest" },
+    },
     settings: {
       modelId: "~anthropic/claude-sonnet-latest",
       thinking: "off",
@@ -183,6 +189,7 @@ describe("story_map", () => {
     ])
     expect(data.features).toEqual({
       world: { enabled: true, pacing: "A day per journey." },
+      engine: { enabled: true, agentModelId: "~moonshotai/kimi-latest" },
     })
     // Full lore content never leaves this tool — only the index.
     expect(JSON.stringify(data)).not.toContain("Long lore text")

@@ -1,0 +1,41 @@
+{
+  "start": { "hunger": 20, "thirst": 20, "fatigue": 10, "warmth": 50 },
+  "perHour": {
+    "hunger": 4,
+    "thirst": 6,
+    "fatigue": { "resting": -6, "sleeping": -15, "light": 4, "heavy": 12 },
+    "warmthDrift": 12
+  },
+  "climate": {
+    "mild": { "warmth": 50, "thirst": 1 },
+    "hot": { "warmth": 80, "thirst": 2 },
+    "cold": { "warmth": 30, "thirst": 1 },
+    "freezing": { "warmth": 10, "thirst": 1 },
+    "wet": { "warmth": 25, "thirst": 1 }
+  },
+  "shelterWarmth": 50,
+  "maxMinutesPerTurn": 2880,
+  "maxNourishDelta": 60,
+  "bands": {
+    "hunger": [
+      [60, "hungry"],
+      [85, "starving"]
+    ],
+    "thirst": [
+      [60, "thirsty"],
+      [85, "parched"]
+    ],
+    "fatigue": [
+      [65, "tired"],
+      [90, "exhausted"]
+    ],
+    "cold": [
+      [30, "cold"],
+      [15, "freezing"]
+    ],
+    "hot": [
+      [75, "overheated"],
+      [90, "heatstruck"]
+    ]
+  }
+}

@@ -366,6 +366,7 @@ async function finishDeriveRun(
               reasoningTokens: 0,
               costUsd: usage.costUsd,
               cachedPromptTokens: null,
+              cacheWriteTokens: null,
               upstreamPromptCostUsd: null,
               upstreamCompletionCostUsd: null,
               isByok: null,

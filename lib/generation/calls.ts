@@ -132,6 +132,8 @@ export async function settleCall(
           usage?.cachedPromptTokens ?? null,
           "int"
         ),
+        // Reconciliation has no write count. Keep any measurement from the stream.
+        cacheWriteTokens: sql`coalesce(${usage?.cacheWriteTokens ?? null}::int, ${generationCalls.cacheWriteTokens})`,
         // The float → numeric boundary, crossed exactly once, here at the edge.
         // After this the value is decimal all the way to the screen.
         costUsd: keep(
