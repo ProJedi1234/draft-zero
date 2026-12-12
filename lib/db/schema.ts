@@ -15,6 +15,7 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core"
@@ -120,6 +121,19 @@ export const stories = pgTable("stories", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 })
+
+// Survives process restarts and undo, so replaying an engine start cannot
+// publish a second passage or spend a second round of provider calls.
+export const engineTurns = pgTable(
+  "engine_turns",
+  {
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    turnId: text("turn_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.storyId, table.turnId] })]
+)
 
 /**
  * The composer's unsent state, one row per story — what lets a draft typed on

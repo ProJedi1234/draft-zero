@@ -14,6 +14,8 @@ import {
   listLorebookEntries,
   listModelProfiles,
 } from "@/lib/db/queries"
+import { agentSettings } from "@/lib/generation/engine/context"
+import { claimEngineTurn } from "@/lib/generation/engine/receipt"
 import { composeContext } from "@/lib/generation/context"
 import { listModelEndpoints } from "@/lib/generation/endpoints"
 import {
@@ -88,6 +90,15 @@ export const startGeneration: Service<
     return fail("conflict", BUSY_ERROR)
   }
   try {
+    const claim = await claimEngineTurn(
+      storyId,
+      opts.turnId ?? crypto.randomUUID()
+    )
+    if (claim.duplicate)
+      return fail(
+        "conflict",
+        "This turn has already been started. Refresh the story before continuing."
+      )
     // A turn needs both halves: `kind` alone has nothing to translate, and
     // `userText` alone cannot be translated without knowing which voice it is.
     // Either way the honest reading is Continue, so nothing is appended.
@@ -275,6 +286,12 @@ export const startGeneration: Service<
       context,
       settings,
       profileName,
+      agent: claim.engine
+        ? {
+            storyTitle: story.title,
+            settings: agentSettings(settings, claim.engine.agentModelId),
+          }
+        : undefined,
     })
     // Unreachable while the reservation above holds the slot — kept as a
     // defensive answer rather than a non-null assertion, because a null here
