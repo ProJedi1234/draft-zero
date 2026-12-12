@@ -1,5 +1,16 @@
 // An Ollama HTTP fixture shared by service tests and local app verification.
-export function engineHost(onOutput?: () => Promise<void>) {
+interface DirectorRequest {
+  messages: { role: string; content: string; tool_name?: string }[]
+  tools?: { function: { name: string } }[]
+}
+
+export function engineHost(
+  onOutput?: () => Promise<void>,
+  direct?: (
+    request: DirectorRequest
+  ) => { name: string; arguments: Record<string, unknown> }[],
+  beforeNarration?: () => Promise<void>
+) {
   const fault = { interruptNarration: false }
   const models: string[] = []
   const outputPassages: string[] = []
@@ -35,6 +46,7 @@ export function engineHost(onOutput?: () => Promise<void>) {
           models.push(body.model)
           if (body.model === "narrator" && body.stream) {
             narratorPrompts.push(JSON.stringify(body.messages))
+            await beforeNarration?.()
             return new Response(
               [
                 { message: { content: "The skiff turned. " } },
@@ -53,6 +65,19 @@ export function engineHost(onOutput?: () => Promise<void>) {
           }
           if (body.model !== "director")
             return new Response(null, { status: 400 })
+          if (direct) {
+            const calls = direct(body)
+            return Response.json({
+              done: true,
+              prompt_eval_count: 10,
+              eval_count: 3,
+              message: {
+                role: "assistant",
+                content: "",
+                tool_calls: calls.map((fn) => ({ function: fn })),
+              },
+            })
+          }
           const tool = body.messages.find(
             (message: { role: string }) => message.role === "tool"
           )

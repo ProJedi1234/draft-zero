@@ -289,6 +289,7 @@ export const startGeneration: Service<
       agent: claim.engine
         ? {
             storyTitle: story.title,
+            modules: claim.modules,
             settings: agentSettings(settings, claim.engine.agentModelId),
           }
         : undefined,

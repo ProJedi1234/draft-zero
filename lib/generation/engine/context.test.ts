@@ -107,9 +107,15 @@ describe("engineMessages", () => {
     const composed = frozen(context(paragraphs(0, 200)))
     const before = JSON.stringify(composed)
     const maxPromptChars = 20_000
-    const user = userMessage(engineMessages(composed, { maxPromptChars }))
+    const skillIndex = "Skills:\n" + "A module guide.\n".repeat(100)
+    const user = userMessage(
+      engineMessages(composed, { maxPromptChars, skillIndex })
+    )
+    expect(user.content).toEndWith(skillIndex)
     expect(JSON.stringify(composed)).toBe(before)
-    expect(user.content.length).toBeLessThanOrEqual(maxPromptChars)
+    expect(
+      user.content.length + AGENT_SYSTEM_PROMPT.length
+    ).toBeLessThanOrEqual(maxPromptChars)
     expect(user.content).toContain("Paragraph 199.")
     expect(user.content).not.toContain("Paragraph 0.")
     expect(user.content).toStartWith("[Memory]\nThe keeper guards the lamp.")
