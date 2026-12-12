@@ -131,4 +131,8 @@ test("tools report failures by kind and never by their text", async () => {
   expect((await call("skill_load", { skill: "nope" })).failures).toEqual([
     "refused",
   ])
+  expect((await call("skill_load", {})).failures).toEqual(["invalid"])
+  expect((await call("skill_reference", { skill: "bell" })).failures).toEqual([
+    "invalid",
+  ])
 })

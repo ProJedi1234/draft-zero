@@ -538,7 +538,7 @@ export async function dryRunModuleTurn(input: {
   for (const c of calls.filter((c) => c.stage === "output"))
     if (!stopped) await call(c)
   const status = stopped ? "failed" : "completed"
-  await step("turn.finish", () => runtime.finish({ status, passage }))
+  await step("turn.finish", () => runtime.finish({ status, passage, signal }))
   const readiness = runtime.readiness()
   return ok({
     ...report,
@@ -566,7 +566,6 @@ function newIssue(
 function describe(error: unknown, deadline: AbortSignal): string {
   if (error instanceof RequiredOperationError) return error.message
   if (deadline.aborted) return "The dry run timed out."
-  if (error instanceof BuiltinRefusal) return clip(error.message)
   return error instanceof DOMException && error.name === "AbortError"
     ? "The dry run was cancelled."
     : error instanceof Error

@@ -14,6 +14,9 @@ import { BuiltinRefusal, ToolTimeout } from "../runtime/builtins"
 import type { ScriptHost, ScriptOutcome } from "../runtime/types"
 import { stateOps } from "../state/ops"
 
+/** How ./worker.mjs starts a guest error, ahead of text the guest controls. */
+export const GUEST_ERROR_PREFIX = "The script failed: "
+
 /** One call as ./worker.mjs receives it. */
 interface GuestCall {
   source: string

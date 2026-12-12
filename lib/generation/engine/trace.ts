@@ -6,6 +6,7 @@
 // never keeps prompts, prose, tool arguments, tool results, or their error text. A restart
 // clears it; the ledger and committed effects are the durable record.
 import type { RuntimeDiagnostic, RuntimeIssue } from "./runtime/types"
+import { GUEST_ERROR_PREFIX } from "./sandbox/quickjs"
 import type { EngineStage, EngineTool, ToolFailure } from "./turn"
 
 const TURNS_PER_STORY = 8
@@ -138,8 +139,8 @@ export function startTurnTrace(input: {
         .map(({ callId, role }) => ({ id: callId, role }))
       trace.diagnostics = outcome.diagnostics
         .slice(0, MAX_ENTRIES)
-        .map((d) => ({ ...d, message: clip(d.message) }))
-      trace.blocked = outcome.blocked && clip(outcome.blocked)
+        .map((d) => ({ ...d, message: clip(withoutGuestText(d.message)) }))
+      trace.blocked = outcome.blocked && clip(withoutGuestText(outcome.blocked))
     },
   }
 }
@@ -159,6 +160,12 @@ export function publicationRefusal(input: {
   if (!input.publish) return input.loopError
   const echoed = input.settled === "error" ? input.loopError : null
   return input.endError !== echoed ? input.endError : null
+}
+
+/** A script's error text can echo the passage or state, so only its fixed lead-in stays. */
+function withoutGuestText(text: string): string {
+  const at = text.indexOf(GUEST_ERROR_PREFIX)
+  return at < 0 ? text : `${text.slice(0, at)}The script failed.`
 }
 
 function clipIssue(issue: RuntimeIssue): RuntimeIssue {

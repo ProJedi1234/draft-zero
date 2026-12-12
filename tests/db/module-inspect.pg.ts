@@ -236,3 +236,49 @@ test("passage rounds come from the run's ledger ids, or from a window without th
     ["output", "agent"],
   ])
 })
+
+test("a cancelled dry run runs no script, finish hooks included", async () => {
+  const storyId = await story()
+  const ran: string[] = []
+  const stopped = new AbortController()
+  stopped.abort()
+  const run = await inspect.dryRunModuleTurn({
+    storyId,
+    candidate: moduleManifest.parse(
+      manifestFixture({
+        id: "late",
+        name: "Late",
+        resources: [
+          { path: "end.js", mediaType: "text/plain", content: "end" },
+        ],
+        scripts: [
+          {
+            id: "end",
+            runtime: "javascript",
+            entry: "end.js",
+            permissions: [],
+          },
+        ],
+        hooks: [
+          {
+            id: "closing",
+            event: "turn.finish",
+            target: { kind: "script", script: "end" },
+            permissions: [],
+          },
+        ],
+      })
+    ),
+    calls: [],
+    scripts: {
+      async run({ script }) {
+        ran.push(script)
+        return { result: "" }
+      },
+    },
+    signal: stopped.signal,
+  })
+  if (!run.ok) throw Error(run.error)
+  expect(run.data.bound).toEqual(["late"])
+  expect(ran).toEqual([])
+})

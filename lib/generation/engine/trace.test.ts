@@ -66,8 +66,15 @@ test("records call outcomes without arguments or results", async () => {
   await expect(tools[5].execute({}, context)).rejects.toThrow("boom")
   trace.finish({
     status: "ok",
-    diagnostics: [],
-    blocked: null,
+    diagnostics: [
+      {
+        moduleId: "bell",
+        kind: "hook_failed",
+        hook: "h",
+        message: "The script failed: Error: secret passage",
+      },
+    ],
+    blocked: "bell hook h: The script failed: Error: secret passage",
     ledger: [{ callId: "row-1", role: "agent" }],
   })
 
@@ -87,7 +94,8 @@ test("records call outcomes without arguments or results", async () => {
   expect(recorded).toMatchObject({
     status: "ok",
     modules: ["bell"],
-    blocked: null,
+    diagnostics: [{ kind: "hook_failed", message: "The script failed." }],
+    blocked: "bell hook h: The script failed.",
   })
 })
 
