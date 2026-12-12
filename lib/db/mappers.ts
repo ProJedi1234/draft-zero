@@ -4,6 +4,7 @@
 // through as ISO strings. wordCount and activeLorebookEntryIds are computed at
 // read time and are never stored.
 
+import { LOREBOOK_CATEGORIES } from "@/lib/types"
 import { parseStoryFeatures } from "@/lib/world/features"
 
 import {
@@ -468,6 +469,11 @@ export function toLorebookEntry(row: LorebookEntryRow): LorebookEntry {
     name: row.name,
     category: row.category as LorebookCategory,
     npc: row.npc,
+    origin: row.origin ?? "writer",
+    autoUpdate: row.autoUpdate ?? false,
+    wholeWord: row.wholeWord ?? false,
+    anchorEntryId: row.anchorEntryId ?? null,
+    anchorPosition: null,
     keys: parseKeys(row.keysJson),
     content: row.content,
     enabled: row.enabled,
@@ -594,7 +600,7 @@ export function toStory(
   activeEntryRows: StoryEntryRow[],
   slots: ReadonlyMap<string, SlotMeta>,
   imageRows: StoryImageRow[],
-  lorebookRows: LorebookEntryRow[],
+  lorebookEntries: LorebookEntry[],
   history: HistoryState,
   /** The resolved recap text, or "" when this story has none. */
   summary: string,
@@ -638,7 +644,6 @@ export function toStory(
       )
     })
 
-  const lorebookEntries = lorebookRows.map(toLorebookEntry)
   const matches = matchActiveLorebookEntries(
     lorebookEntries,
     buildScanSources({
@@ -694,6 +699,18 @@ export function toAppSettings(row: AppSettingsRow): AppSettings {
     defaultThinking: row.defaultThinking,
     defaultProfileId: row.defaultProfileId,
     defaultGeneration: toGenerationDefaults(row),
+    cards: {
+      modelId: row.cardsModelId,
+      thinking: row.cardsThinking,
+      providerTag: row.cardsProviderTag,
+      zdr: row.cardsZdr,
+      defaultInstructions: row.cardsDefaultInstructions,
+      passagesBetweenUpdates: row.cardsPassagesBetweenUpdates,
+      disabledCategories: parseKeys(row.cardsDisabledCategoriesJson).filter(
+        (key): key is LorebookCategory =>
+          LOREBOOK_CATEGORIES.some(({ value }) => value === key)
+      ),
+    },
     summarizer: {
       modelId: row.summaryModelId,
       thinking: row.summaryThinking,

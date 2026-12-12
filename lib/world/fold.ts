@@ -1,12 +1,8 @@
 import type { LorebookEntry } from "@/lib/types"
 import type { WorldOp, WorldState } from "@/lib/services/world.schema"
+import { liveEntries, livePrefix, type LiveEntry } from "@/lib/story/liveness"
 
-export interface WorldEntry {
-  id: string
-  position: number
-  isActive: boolean
-  deletedAt: string | null
-}
+export type WorldEntry = LiveEntry
 
 export interface WorldPatch {
   id: string
@@ -26,10 +22,7 @@ export function worldPrefix(
   patches: readonly WorldPatch[],
   position: number
 ) {
-  const prefix = entries
-    .filter((e) => e.isActive && e.deletedAt === null && e.position < position)
-    .slice()
-    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+  const prefix = livePrefix(entries, position)
   const ids = new Set(prefix.map((e) => e.id))
   const folded = patches.filter((p) => p.entryId === null || ids.has(p.entryId))
   return {
@@ -49,11 +42,7 @@ export function foldWorld(
   lore: readonly LorebookEntry[],
   patches: readonly WorldPatch[]
 ): WorldState {
-  const live = new Map(
-    entries
-      .filter((e) => e.isActive && e.deletedAt === null)
-      .map((e) => [e.id, e.position])
-  )
+  const live = new Map(liveEntries(entries).map((e) => [e.id, e.position]))
   const npcs = lore
     .filter(isNpc)
     .map((e) => ({

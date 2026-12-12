@@ -130,6 +130,44 @@ describe("updateAppSettings", () => {
     expect(clearBreaker).not.toHaveBeenCalled()
   })
 
+  test("persists auto-card policy and rejects invalid limits before writing", async () => {
+    const cards = {
+      modelId: "  ollama:local ",
+      thinking: "off" as const,
+      providerTag: null,
+      zdr: true,
+      defaultInstructions: "Keep it short.",
+      passagesBetweenUpdates: 3,
+      disabledCategories: ["item" as const],
+    }
+    for (const patch of [
+      { passagesBetweenUpdates: 0 },
+      { passagesBetweenUpdates: 21 },
+      { defaultInstructions: "x".repeat(2001) },
+    ]) {
+      expect(
+        (
+          await settings.updateAppSettings(
+            { cards: { ...cards, ...patch } },
+            CTX
+          )
+        ).ok
+      ).toBe(false)
+    }
+    expect(db.statements).toHaveLength(0)
+    await settings.updateAppSettings({ cards }, CTX)
+    expect(db.argsOf(0, "set")?.[0]).toEqual({
+      cardsModelId: "ollama:local",
+      cardsThinking: "off",
+      cardsProviderTag: null,
+      cardsZdr: true,
+      cardsDefaultInstructions: "Keep it short.",
+      cardsPassagesBetweenUpdates: 3,
+      cardsDisabledCategoriesJson: '["item"]',
+    })
+    expect(bus.events).toEqual([SETTINGS_CHANGED])
+  })
+
   test("maps the summarizer bundle onto its columns", async () => {
     await settings.updateAppSettings({ summarizer: SUMMARIZER }, CTX)
     expect(db.argsOf(0, "set")?.[0]).toEqual({

@@ -4,10 +4,12 @@
 // No schema here describes the OpenRouter key. It lives in the environment,
 // never in the settings row, and nothing a settings call returns may carry it.
 import { z } from "zod"
+import { CARD_INSTRUCTIONS_MAX_CHARS } from "@/lib/services/cards.schema"
 
 import {
   ATMOSPHERE_ENGINES,
   IMAGE_CONTEXT_OPTIONS,
+  LOREBOOK_CATEGORIES,
   isContextWindow,
   REASONING_EFFORTS,
 } from "@/lib/types"
@@ -117,6 +119,19 @@ export const updateAppSettingsInput = z.object({
     .optional(),
   defaultThinking: thinking.optional(),
   summarizer: summarizerSettingsInput.optional(),
+  cards: z
+    .object({
+      thinking,
+      modelId: optionalModelId,
+      providerTag,
+      zdr,
+      passagesBetweenUpdates: z.number().int().min(1).max(20),
+      defaultInstructions: z.string().max(CARD_INSTRUCTIONS_MAX_CHARS),
+      disabledCategories: z
+        .array(z.enum(LOREBOOK_CATEGORIES.map(({ value }) => value)))
+        .max(LOREBOOK_CATEGORIES.length),
+    })
+    .optional(),
   atmosphere: atmosphereSettingsInput.optional(),
   requireZdr: z
     .boolean({ error: "Require ZDR must be true or false." })

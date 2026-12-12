@@ -8,6 +8,7 @@
 // world with the manuscript without touching the op journal.
 import { z } from "zod"
 
+import { cardsFeature } from "@/lib/services/cards.schema"
 import { entityId } from "@/lib/services/schema"
 
 const storyId = entityId("Invalid story id.")
@@ -54,6 +55,22 @@ export const worldFeature = z.object({
  */
 export const storyFeatures = z.object({
   world: worldFeature.optional(),
+  cards: cardsFeature.optional(),
+})
+
+export const storyFeaturesPatch = z.object({
+  world: z
+    .object({
+      enabled: worldFeature.shape.enabled.removeDefault().optional(),
+      pacing: worldFeature.shape.pacing.removeDefault().optional(),
+    })
+    .optional(),
+  cards: z
+    .object({
+      enabled: cardsFeature.shape.enabled.removeDefault().optional(),
+      instructions: cardsFeature.shape.instructions.removeDefault().optional(),
+    })
+    .optional(),
 })
 
 export type WorldFeature = z.infer<typeof worldFeature>

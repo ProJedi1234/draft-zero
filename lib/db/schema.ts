@@ -37,6 +37,7 @@ export const stories = pgTable("stories", {
   description: text("description").notNull().default(""),
   genre: text("genre").notNull().default(""),
   featuresJson: text("features_json"),
+  cardsSincePosition: integer("cards_since_position"),
   memory: text("memory").notNull().default(""),
   authorsNote: text("authors_note").notNull().default(""),
   // Nullable on purpose: NULL means "use the built-in narrator prompt", which
@@ -517,6 +518,15 @@ export const lorebookEntries = pgTable(
     keysJson: text("keys_json").notNull(),
     content: text("content").notNull().default(""),
     npc: boolean("npc").notNull().default(false),
+    origin: text("origin")
+      .notNull()
+      .default("writer")
+      .$type<"writer" | "auto">(),
+    autoUpdate: boolean("auto_update").notNull().default(false),
+    anchorEntryId: text("anchor_entry_id").references(() => storyEntries.id, {
+      onDelete: "set null",
+    }),
+    wholeWord: boolean("whole_word").notNull().default(false),
     enabled: boolean("enabled").notNull().default(true),
     alwaysActive: boolean("always_active").notNull().default(false),
     priority: integer("priority").notNull().default(50),
@@ -526,6 +536,64 @@ export const lorebookEntries = pgTable(
   (table) => [
     index("lorebook_entries_story_id_name_idx").on(table.storyId, table.name),
   ]
+)
+
+export const loreRevisions = pgTable(
+  "lore_revisions",
+  {
+    id: text("id").primaryKey(),
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    loreEntryId: text("lore_entry_id")
+      .notNull()
+      .references(() => lorebookEntries.id, { onDelete: "cascade" }),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => storyEntries.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    keysJson: text("keys_json").notNull(),
+    content: text("content").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    index("lore_revisions_story_id_idx").on(table.storyId),
+    uniqueIndex("lore_revisions_lore_entry_id_entry_id_idx").on(
+      table.loreEntryId,
+      table.entryId
+    ),
+  ]
+)
+
+export const lorePasses = pgTable(
+  "lore_passes",
+  {
+    id: text("id").primaryKey(),
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    entryId: text("entry_id")
+      .notNull()
+      .unique()
+      .references(() => storyEntries.id, { onDelete: "cascade" }),
+    candidatesJson: text("candidates_json").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("lore_passes_story_id_idx").on(table.storyId)]
+)
+
+export const loreDismissals = pgTable(
+  "lore_dismissals",
+  {
+    id: text("id").primaryKey(),
+    storyId: text("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    namesJson: text("names_json").notNull(),
+    keysJson: text("keys_json").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("lore_dismissals_story_id_idx").on(table.storyId)]
 )
 
 /**
@@ -674,6 +742,22 @@ export const appSettings = pgTable("app_settings", {
   // that an overshoot is not cut off mid-sentence. Distinct from the target: a
   // target is a request the model may miss, this is where the provider stops.
   summaryMaxTokens: integer("summary_max_tokens"),
+  cardsPassagesBetweenUpdates: integer("cards_passages_between_updates")
+    .notNull()
+    .default(4),
+  cardsModelId: text("cards_model_id"),
+  cardsThinking: text("cards_thinking")
+    .notNull()
+    .default("off")
+    .$type<ThinkingLevel>(),
+  cardsProviderTag: text("cards_provider_tag"),
+  cardsZdr: boolean("cards_zdr").notNull().default(false),
+  cardsDefaultInstructions: text("cards_default_instructions")
+    .notNull()
+    .default(""),
+  cardsDisabledCategoriesJson: text("cards_disabled_categories_json")
+    .notNull()
+    .default("[]"),
   // The atmosphere picker's bundle — the same five columns as the summarizer's,
   // minus the two lengths, because its whole output is one word and there is
   // nothing to scale. Separate columns rather than a shared "utility model"
@@ -770,6 +854,9 @@ export type StoryOpRow = typeof storyOps.$inferSelect
 export type GenerationCallRow = typeof generationCalls.$inferSelect
 export type NewGenerationCallRow = typeof generationCalls.$inferInsert
 export type LorebookEntryRow = typeof lorebookEntries.$inferSelect
+export type LoreRevisionRow = typeof loreRevisions.$inferSelect
+export type LorePassRow = typeof lorePasses.$inferSelect
+export type LoreDismissalRow = typeof loreDismissals.$inferSelect
 export type StoryImageRow = typeof storyImages.$inferSelect
 export type NewStoryImageRow = typeof storyImages.$inferInsert
 export type AppSettingsRow = typeof appSettings.$inferSelect
