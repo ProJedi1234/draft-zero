@@ -972,3 +972,63 @@ test("disabling the engine during narration hands auto tint to the legacy runner
   await expectBackground(id, ["atmosphere"])
   expect((await workspace(id)).story.tintHue).toBe(60)
 })
+
+test.each(["full", "delta"])(
+  "a retry committing during a %s snapshot is delivered by the next delta",
+  async (mode) => {
+    const db = await getDb()
+    const id = await story({ legacy: true })
+    const first = await generate(id)
+    await story({ atmosphere: true })
+    const path = "/api/store/snapshot"
+    type Snapshot = {
+      serverTime: string
+      rows: { id: string; version: string }[]
+    }
+    const read = (url: string): Promise<Snapshot> =>
+      request(url).then((r) => r.json())
+    const locked = Promise.withResolvers<number>()
+    const release = Promise.withResolvers<void>()
+    // Block the tint projection after the story/version SELECT has established the snapshot.
+    const blocker = db.transaction(async (tx) => {
+      await tx.execute(
+        sql`LOCK TABLE engine_state_effects IN ACCESS EXCLUSIVE MODE`
+      )
+      const pid = await tx.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`
+      )
+      locked.resolve(pid.rows[0]!.pid)
+      await release.promise
+    })
+    const pid = await locked.promise
+    const reading = read(
+      mode === "full" ? path : path + "?since=2000-01-01T00:00:00.000Z"
+    )
+    try {
+      const deadline = Date.now() + 4000
+      for (;;) {
+        const waiting = await db.execute(
+          sql`SELECT 1 FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid)) AND query LIKE '%engine_state_effects%'`
+        )
+        if (waiting.rows.length) break
+        if (Date.now() >= deadline)
+          throw new Error("Snapshot did not wait for its tint projection")
+        await Bun.sleep(10)
+      }
+      await generate(id, { retry: first.entryId, first: "A new take. " })
+    } finally {
+      release.resolve()
+      await blocker
+    }
+    const before = await reading
+    const after = await read(
+      path + "?since=" + encodeURIComponent(before.serverTime)
+    )
+    const oldRow = before.rows.find((row) => row.id === id)
+    const newRow = after.rows.find((row) => row.id === id)
+    expect(oldRow).toBeDefined()
+    expect(newRow).toBeDefined()
+    expect(newRow!.version > oldRow!.version).toBe(true)
+  },
+  15000
+)

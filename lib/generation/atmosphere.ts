@@ -266,6 +266,7 @@ const globalForAtmosphere = globalThis as unknown as {
   __draftZeroAtmosphere?: {
     /** Stories with a check in flight — one at a time, the whole concurrency rule. */
     inFlight: Set<string>
+    anchored: Set<string>
     pending: Map<string, AtmosphereIo>
     /** Consecutive failures per story; cleared by any success. */
     failures: Map<string, number>
@@ -285,6 +286,7 @@ const globalForAtmosphere = globalThis as unknown as {
 
 const registry = (globalForAtmosphere.__draftZeroAtmosphere ??= {
   inFlight: new Set(),
+  anchored: new Set(),
   pending: new Map(),
   failures: new Map(),
   tripped: new Set(),
@@ -292,6 +294,7 @@ const registry = (globalForAtmosphere.__draftZeroAtmosphere ??= {
 })
 registry.inFlight ??= new Set()
 registry.pending ??= new Map()
+registry.anchored ??= new Set()
 registry.failures ??= new Map()
 registry.tripped ??= new Set()
 registry.checkedAt ??= new Map()
@@ -324,10 +327,12 @@ export async function runAtmosphereForStory(
   if (atmosphereIsStopped(storyId)) return
   if (registry.inFlight.has(storyId)) {
     // Anchored fallback can only write to the current passage. Keep the latest one.
-    if (io.acceptChoice) registry.pending.set(storyId, io)
+    if (io.acceptChoice || registry.anchored.has(storyId))
+      registry.pending.set(storyId, io)
     return
   }
   registry.inFlight.add(storyId)
+  if (io.acceptChoice) registry.anchored.add(storyId)
   try {
     await checkOnce(storyId, io)
   } catch (err) {
@@ -336,6 +341,7 @@ export async function runAtmosphereForStory(
     // checkOnce may have already announced "checking" before whatever threw.
     noteFailure(storyId, io, "The atmosphere check didn't finish.")
   } finally {
+    registry.anchored.delete(storyId)
     registry.inFlight.delete(storyId)
     const next = registry.pending.get(storyId)
     if (next) {
@@ -804,6 +810,7 @@ export function clearAtmosphereBreaker(): void {
 
 /** Test seam: forget every story's failure history and watermark. */
 export function resetAtmosphereState(): void {
+  registry.anchored.clear()
   registry.pending.clear()
   registry.inFlight.clear()
   registry.failures.clear()

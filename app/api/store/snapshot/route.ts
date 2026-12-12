@@ -46,8 +46,6 @@ export async function GET(request: Request): Promise<Response> {
     return json({ error: `Unknown entity "${entity}".` }, 400)
   }
 
-  const db = await getDb()
-
   // scoped wins over since: a caller that sent both is asking about one story.
   if (storyId) {
     const rows = await listStoryRecords({ storyId })
@@ -61,7 +59,10 @@ export async function GET(request: Request): Promise<Response> {
     })
   }
 
+  // The next delta uses strict >. Replay the first millisecond of this read.
+  const serverTime = new Date(Date.now() - 1).toISOString()
   if (since !== null) {
+    const db = await getDb()
     // Both reads in one transaction: the id list decides what the client
     // deletes, so a story committed between the two would otherwise be missing
     // from allIds and swept off a device that had just been told about it.
@@ -73,7 +74,7 @@ export async function GET(request: Request): Promise<Response> {
       { isolationLevel: "repeatable read" }
     )
     return json({
-      serverTime: new Date().toISOString(),
+      serverTime,
       entity: "story",
       mode: "delta",
       rows,
@@ -83,7 +84,7 @@ export async function GET(request: Request): Promise<Response> {
 
   const rows = await listStoryRecords()
   return json({
-    serverTime: new Date().toISOString(),
+    serverTime,
     entity: "story",
     mode: "full",
     // No allIds: a full snapshot's own rows are the complete id list.
