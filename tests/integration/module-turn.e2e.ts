@@ -9,7 +9,8 @@ import { manifestFixture } from "@/lib/generation/engine/modules/fixtures"
 const { installModule, updateModule } =
   await import("@/lib/generation/engine/modules/service")
 const { NO_ORIGIN } = await import("@/lib/services/context")
-const { engineStateEffects, storyEntries } = await import("@/lib/db/schema")
+const { engineStateEffects, storyEntries, lorebookEntries } =
+  await import("@/lib/db/schema")
 
 const expectedOps = [
   {
@@ -93,6 +94,7 @@ beforeAll(migrateOnce)
 afterAll(closeDb)
 
 test("an installed module owns one reversible turn through the production HTTP server", async () => {
+  const characterMatches: { id: string; name: string }[][] = []
   const calls: string[][] = []
   const feedback: string[] = []
   let skipOperation: "write" | "exhaust" | undefined
@@ -105,7 +107,14 @@ test("an installed module owns one reversible turn through the production HTTP s
       const last = messages.at(-1)!
       for (const message of messages)
         if (message.role === "tool") feedback.push(message.content)
-      if (!names.includes("story_write")) return []
+      if (!names.includes("story_write")) {
+        if (last.tool_name === "character_lookup") {
+          characterMatches.push(JSON.parse(last.content).matches)
+        } else if (names.includes("character_lookup")) {
+          return [{ name: "character_lookup", arguments: { query: "captain" } }]
+        }
+        return []
+      }
       if (skipOperation === "exhaust")
         return [{ name: "skill_search", arguments: { query: "harbor" } }]
       if (
@@ -228,6 +237,24 @@ test("an installed module owns one reversible turn through the production HTTP s
       NO_ORIGIN
     )
     expect(installed.ok).toBe(true)
+    const db = await getDb()
+    const captain = {
+      storyId: id,
+      name: "Captain Vale",
+      category: "character",
+      keysJson: "[]",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    const captainId = crypto.randomUUID()
+    await db.insert(lorebookEntries).values([
+      { ...captain, id: captainId },
+      { ...captain, id: crypto.randomUUID(), enabled: false },
+      { ...captain, id: crypto.randomUUID(), storyId: await story() },
+    ])
+    const deleted = crypto.randomUUID()
+    await db.insert(lorebookEntries).values({ ...captain, id: deleted })
+    await db.delete(lorebookEntries).where(eq(lorebookEntries.id, deleted))
     const first = await generate(id)
     expect(first.end).toMatchObject({ status: "ok", entryId: first.runId })
     expect(first.prose).toBe(host.passage)
@@ -241,7 +268,6 @@ test("an installed module owns one reversible turn through the production HTTP s
     ).toBe(true)
     expect(host.narratorPrompts).toHaveLength(1)
     expect(calls.some((names) => names.includes("harbor__ring"))).toBe(true)
-    const db = await getDb()
     const effects = () =>
       db
         .select()
@@ -250,7 +276,17 @@ test("an installed module owns one reversible turn through the production HTTP s
     const entries = () =>
       db.select().from(storyEntries).where(eq(storyEntries.storyId, id))
     expect(await effects()).toHaveLength(1)
+    await db.insert(lorebookEntries).values({
+      ...captain,
+      id: crypto.randomUUID(),
+      origin: "auto",
+      anchorEntryId: first.runId,
+    })
     const retry = await generate(id, first.runId)
+    expect(characterMatches).toEqual([
+      [{ id: captainId, name: captain.name }],
+      [{ id: captainId, name: captain.name }],
+    ])
     expect(retry.end).toMatchObject({ status: "ok", entryId: retry.runId })
     expect(host.narratorPrompts).toHaveLength(2)
     const rows = await effects()
