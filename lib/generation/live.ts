@@ -314,18 +314,23 @@ export function attachRun(run: LiveRun, listener: RunListener): RunAttachment {
   }
 }
 
-export interface LaunchOpts {
+interface TurnInput {
+  context: ComposedContext
+  lorebookEntries?: readonly LorebookEntry[]
+}
+
+export type LaunchOpts = (
+  TurnInput | { prepareInput: (signal: AbortSignal) => Promise<TurnInput> }
+) & {
   storyId: string
   requestKind: GenerationRequestKind
   userEntryId: string | null
   removingEntryIds: string[]
   turnId: string | null
   variantGroupId?: string
-  context: ComposedContext
   agent?: {
     settings: GenerationSettings
     storyTitle: string
-    lorebookEntries?: readonly LorebookEntry[]
     modules: ModuleResolution
   }
   settings: GenerationSettings
@@ -505,22 +510,24 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         requestKind: run.requestKind,
       })
     : undefined
-  const write = async (direction?: string) => {
-    signal.throwIfAborted()
-    const result = await streamNarration(
-      run,
-      narrationContext(opts.context, direction),
-      Boolean(opts.agent),
-      spend
-    )
-    status = result.status
-    error = result.errorMessage
-    signal.throwIfAborted()
-    if (status === "error") throw new Error("Narrator failed")
-    return run.text
-  }
-
   try {
+    const { context, lorebookEntries } =
+      "prepareInput" in opts ? await opts.prepareInput(signal) : opts
+    const write = async (direction?: string) => {
+      signal.throwIfAborted()
+      const result = await streamNarration(
+        run,
+        narrationContext(context, direction),
+        Boolean(opts.agent),
+        spend
+      )
+      status = result.status
+      error = result.errorMessage
+      signal.throwIfAborted()
+      if (status === "error") throw new Error("Narrator failed")
+      return run.text
+    }
+
     if (opts.agent) {
       signal.throwIfAborted()
       const { modules } = opts.agent
@@ -569,7 +576,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       firstParty = builtins
       const moduleRuntime = runtime
       const lookup = runtime.modules.length
-        ? [characterLookup(run.storyId, opts.agent.lorebookEntries ?? [])]
+        ? [characterLookup(run.storyId, lorebookEntries ?? [])]
         : []
       const activeTools = () => [
         ...moduleRuntime.tools(),
@@ -582,7 +589,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         maxCostUsd: maxCost ? Number(maxCost) : null,
       })
       await runEngineTurn({
-        messages: engineMessages(opts.context, {
+        messages: engineMessages(context, {
           maxPromptChars: limits.maxPromptChars,
           skillIndex: [runtime.index(), builtins.instructions]
             .filter(Boolean)

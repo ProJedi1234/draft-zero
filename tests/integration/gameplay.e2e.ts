@@ -56,12 +56,15 @@ interface Turn {
   input?: (round: Round) => Call[]
   observe?: Record<string, unknown>
   retry?: string
+  started?: (runId: string) => void
+  beforeNarration?: () => Promise<void>
   stop?: boolean
   fail?: boolean
 }
 
 const BACKGROUND_MINUTES = 90
 
+let beforeWorld: (() => Promise<"commits" | "fails">) | undefined
 let script: Turn = {}
 let rounds: Round[] = []
 const host = engineHost(
@@ -85,11 +88,11 @@ const host = engineHost(
       return [{ name: "story_observe", arguments: script.observe }]
     return []
   },
-  undefined,
+  () => script.beforeNarration?.() ?? Promise.resolve(),
   { background: backgroundWorld }
 )
 
-function backgroundWorld(request: DirectorRequest) {
+async function backgroundWorld(request: DirectorRequest) {
   if (request.model !== "world") return undefined
   const reply = (content: string) => ({
     done: true,
@@ -103,6 +106,8 @@ function backgroundWorld(request: DirectorRequest) {
     )
   )
     return reply("The courier kept moving.")
+  if ((await beforeWorld?.()) === "fails")
+    return reply("Malformed world output")
   let npcs: { loreEntryId: string }[] = []
   try {
     npcs = JSON.parse(request.messages.at(-1)!.content).npcs ?? []
@@ -268,6 +273,7 @@ async function turn(storyId: string, next: Turn = {}) {
       variantGroupId: next.retry,
       requestKind: next.retry ? "retry" : "continue",
     })
+    next.started?.(runId)
     const stream = await request(
       `/api/generation/subscribe?${new URLSearchParams({ storyId, runId })}`
     )
@@ -447,6 +453,118 @@ afterAll(async () => {
   await host.server.stop(true)
   await closeDb()
 })
+
+test.each(["commits", "fails"] as const)(
+  "an engine turn can start while a legacy world pass %s",
+  async (outcome) => {
+    const id = await story("Catch-up overlap", {
+      engine: false,
+      world: true,
+      modules: [physiology],
+    })
+    await api(`${storyPath(id)}/world/patch`, {
+      ops: [{ type: "set-clock", minutes: 690 }],
+    })
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    beforeWorld = async () => {
+      entered.resolve()
+      await release.promise
+      return outcome
+    }
+    try {
+      const plain = await turn(id)
+      expect(plain.end.status).toBe("ok")
+      await entered.promise
+      await configure(id, { world: true })
+      const path = `${storyPath(id)}/generation`
+      async function startWaiting() {
+        const started = Promise.withResolvers<string>()
+        const result = turn(id, {
+          started: started.resolve,
+          observe: observe(60),
+        })
+        void result.catch(started.reject)
+        return { runId: await started.promise, result }
+      }
+      const modelsBefore = host.models.length
+      const stopped = await startWaiting()
+      await api(path, { runId: stopped.runId }, "DELETE")
+      expect((await stopped.result).end).toMatchObject({
+        status: "aborted",
+        entryId: null,
+      })
+      expect(host.models.length).toBe(modelsBefore)
+      const other = await story("Independent engine turn")
+      expect((await turn(other)).end.status).toBe("ok")
+      const beforePlay = host.models.length
+      const waiting = await startWaiting()
+      release.resolve()
+      const played = await waiting.result
+      expect(played.end).toMatchObject({ status: "ok", entryId: played.runId })
+      expect(host.models.slice(beforePlay)).toEqual([
+        "director",
+        "narrator",
+        "director",
+        "director",
+      ])
+      expect(await writes(id, "body")).toBe(1)
+      const elapsed = outcome === "commits" ? BACKGROUND_MINUTES : 0
+      expect(await clock(id)).toBe(690 + elapsed + 60)
+      expect(host.narratorPrompts.at(-1)).toContain(
+        outcome === "commits"
+          ? "[World: day 1, afternoon]"
+          : "[World: day 1, morning]"
+      )
+      expect(
+        (await ledger(id))
+          .filter((row) => row.requestKind === "world")
+          .map((row) => row.status)
+      ).toEqual([outcome === "commits" ? "ok" : "error"])
+    } finally {
+      release.resolve()
+      beforeWorld = undefined
+    }
+  },
+  30_000
+)
+
+test("an independent world edit during narration rejects the passage and its dependent effects", async () => {
+  const id = await story("Independent clock edit", {
+    world: true,
+    modules: [physiology],
+  })
+  const run = await turn(id, {
+    observe: observe(60),
+    beforeNarration: async () => {
+      // Simulate a writer outside the server's single-process turn registry.
+      const db = await getDb()
+      await db.insert(worldPatches).values({
+        id: crypto.randomUUID(),
+        storyId: id,
+        entryId: null,
+        source: "manual",
+        opsJson: JSON.stringify([{ type: "advance-clock", minutes: 5 }]),
+        createdAt: new Date().toISOString(),
+      })
+    },
+  })
+  expect(run.end).toMatchObject({
+    status: "error",
+    entryId: null,
+    error:
+      "Living World changed before its dependent module effects could commit.",
+  })
+  expect(await effectRows(id)).toEqual([])
+  expect(await clock(id)).toBe(485)
+  const db = await getDb()
+  expect(
+    await db.select().from(storyEntries).where(eq(storyEntries.id, run.runId))
+  ).toEqual([])
+  expect((await turn(id, { observe: observe(60) })).end.status).toBe("ok")
+  expect(await clock(id)).toBe(545)
+  expect(await writes(id, "body")).toBe(1)
+}, 30_000)
 
 test("lookup and skill_load share a round; the gift lands on the returned stable ID", async () => {
   const id = await story("Lookup fixture", {
@@ -817,15 +935,13 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
   expect(summary.passageCount).toBe(600)
   const id = summary.storyId
 
-  // Engine off: modules installed but inert, narrator only. Living World is
-  // on so its background catch-up runs here, never during the engine turn.
+  // The plain passage starts the bounded catch-up on this imported history.
   await configure(id, { engine: false, world: true })
   await install(id, economy, physiology, relationships)
   const promptsBefore = host.narratorPrompts.length
   const plain = await turn(id)
   expect(plain.end).toMatchObject({ status: "ok" })
-  const plainEntry = plain.end.type === "end" ? plain.end.entryId : null
-  if (!plainEntry) throw new Error("The plain turn committed no passage")
+  expect(plain.end.entryId).toBeTruthy()
   expect(plain.rounds).toEqual([])
   expect(host.narratorPrompts.length).toBe(promptsBefore + 1)
   expect(await effectRows(id)).toEqual([])
@@ -835,26 +951,7 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
     narratorPromptChars: host.narratorPrompts.at(-1)!.length,
   })
 
-  // A clock-consuming engine turn that overlaps a background world pass
-  // fails closed, so the catch-up for the plain turn finishes first.
-  const db = await getDb()
-  const deadline = Date.now() + 15_000
-  while (
-    !(
-      await db
-        .select()
-        .from(worldPatches)
-        .where(eq(worldPatches.entryId, plainEntry))
-    ).length
-  ) {
-    if (Date.now() > deadline) throw new Error("The plain turn never caught up")
-    await Bun.sleep(25)
-  }
-  const catchUp = (await settledWorld(id, 1)).length
   await configure(id, { world: true })
-  await api(`${storyPath(id)}/world/patch`, {
-    ops: [{ type: "set-clock", minutes: 480 }],
-  })
   started = performance.now()
   const engine = await turn(id, {
     observe: observe(45),
@@ -896,7 +993,11 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
     fatigue: 13,
     warmth: 51,
   })
-  expect(await clock(id)).toBe(525)
+  const catchUp = (await ledger(id)).filter(
+    (row) => row.requestKind === "world"
+  )
+  expect(catchUp.map((row) => row.status)).toEqual(Array(5).fill("ok"))
+  expect(await clock(id)).toBe(600 + 4 * BACKGROUND_MINUTES + 45)
   // Business declines are normal returns; the trace keeps no lookup results.
   const traced = await trace(id, engine.runId)
   expect(traced).toMatchObject({ status: "ok", blocked: null })
@@ -914,7 +1015,10 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
       row.subjectGroupId === engine.runId || row.storyEntryId === engine.runId
   )
   const firstAgent = engine.rounds[0]!
-  observations.push({ step: "world catch-up", backgroundWorldPasses: catchUp })
+  observations.push({
+    step: "world catch-up",
+    backgroundWorldPasses: catchUp.length,
+  })
   observations.push({
     step: "engine on",
     ms: Math.round(engine.ms),
