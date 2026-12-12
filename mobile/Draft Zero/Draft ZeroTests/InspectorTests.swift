@@ -56,6 +56,15 @@ struct InspectorTests {
         )
     }
 
+    @Test func cardsPatchesKeepTheToggleAndInstructionsIndependent() {
+        #expect(CardsControls.patch(["enabled": .bool(true)]) == [
+            "features": .object(["cards": .object(["enabled": .bool(true)])]),
+        ])
+        #expect(CardsControls.patch(["instructions": .string("")]) == [
+            "features": .object(["cards": .object(["instructions": .string("")])]),
+        ])
+    }
+
     // MARK: - ServerSyncedValue
 
     @Test func adoptsANewerVersionWhenIdle() {

@@ -252,6 +252,7 @@ export type SyncWireEvent =
     }
   /** The summarizer gave up on this story. See BusEvent's note on why it toasts. */
   | { type: "summary-stopped"; storyId: string }
+  | { type: "cards-stopped"; storyId: string }
   /**
    * The composer's unsent state moved on some device — the text, and which
    * move is armed, because the two travel as one gesture: restoring "I draw

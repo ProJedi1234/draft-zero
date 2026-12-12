@@ -78,6 +78,7 @@ export function StoryWorkspace({
   costProfile,
   profiles,
   defaultProfileId,
+  cardsDefaultInstructions,
   requireZdr,
 }: {
   story: Story
@@ -100,6 +101,7 @@ export function StoryWorkspace({
   /** The profile new stories start from; starred in the switcher. */
   defaultProfileId: string | null
   /** The app-wide retention policy, for the inspector's zero-data-retention switch. */
+  cardsDefaultInstructions?: string
   requireZdr: boolean
 }) {
   const [inspectorOpen, setInspectorOpen] = useInspectorOpen()
@@ -221,6 +223,7 @@ export function StoryWorkspace({
           defaultImageModelId={defaultImageModelId}
           profiles={profiles}
           defaultProfileId={defaultProfileId}
+          cardsDefaultInstructions={cardsDefaultInstructions}
           requireZdr={requireZdr}
           tab={inspectorTab}
           onTabChange={setInspectorTab}
@@ -250,6 +253,7 @@ export function StoryWorkspace({
             defaultImageModelId={defaultImageModelId}
             profiles={profiles}
             defaultProfileId={defaultProfileId}
+            cardsDefaultInstructions={cardsDefaultInstructions}
             requireZdr={requireZdr}
             tab={inspectorTab}
             onTabChange={setInspectorTab}

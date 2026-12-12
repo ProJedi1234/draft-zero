@@ -10,6 +10,7 @@ import {
   cachedStoryIds,
   clearWorkspaceCacheForTests,
   getCachedPayload,
+  fetchWorkspacePayload,
   putCachedPayload,
   WORKSPACE_CACHE_LIMIT,
 } from "@/lib/story/workspace-cache"
@@ -93,4 +94,32 @@ describe("workspace cache", () => {
       "2026-08-29T00:00:00.000Z"
     )
   })
+})
+
+test("refreshes during a workspace read share one fresh trailing read", async () => {
+  const original = globalThis.fetch
+  let reads = 0
+  const first = Promise.withResolvers<Response>()
+  const response = (version: string) =>
+    Response.json({
+      ...payload("mary", version),
+      lorebookEntries: [],
+    })
+  globalThis.fetch = (async () =>
+    ++reads === 1 ? first.promise : response("new")) as unknown as typeof fetch
+  try {
+    const initial = fetchWorkspacePayload("mary", "mount")
+    expect(fetchWorkspacePayload("mary", "mount")).toBe(initial)
+    const refresh = fetchWorkspacePayload("mary", "sync1")
+    const latest = fetchWorkspacePayload("mary", "sync2")
+    expect(reads).toBe(1)
+    first.resolve(response("old"))
+    for (const result of await Promise.all([refresh, latest])) {
+      expect(result.kind === "ok" && result.payload.story.updatedAt).toBe("new")
+    }
+    expect(reads).toBe(2)
+    expect(getCachedPayload("mary")?.story.updatedAt).toBe("new")
+  } finally {
+    globalThis.fetch = original
+  }
 })

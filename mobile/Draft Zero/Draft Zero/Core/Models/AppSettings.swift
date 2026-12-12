@@ -26,6 +26,30 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
         }
     }
 
+    /// What maintains lorebook cards. A nil model inherits the summarizer's route.
+    struct Cards: Codable, Sendable, Hashable {
+        static let updatePace = 1...20
+
+        var modelId: String? = nil
+        var thinking: ThinkingLevel = .off
+        var providerTag: String? = nil
+        var zdr = false
+        var passagesBetweenUpdates = 4
+        var defaultInstructions = ""
+        var disabledCategories: [LorebookCategory] = []
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(modelId, forKey: .modelId)
+            try container.encode(thinking, forKey: .thinking)
+            try container.encode(providerTag, forKey: .providerTag)
+            try container.encode(zdr, forKey: .zdr)
+            try container.encode(passagesBetweenUpdates, forKey: .passagesBetweenUpdates)
+            try container.encode(defaultInstructions, forKey: .defaultInstructions)
+            try container.encode(disabledCategories, forKey: .disabledCategories)
+        }
+    }
+
     /// What picks a story's tint once the scene has moved.
     struct Atmosphere: Codable, Sendable, Hashable {
         enum Engine: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -73,6 +97,7 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var defaultProfileId: String?
     var defaultGeneration: GenerationDefaults
     var summarizer: Summarizer
+    var cards: Cards?
     var atmosphere: Atmosphere
     /// Zero data retention for every story and profile — a floor, not a default.
     var requireZdr: Bool

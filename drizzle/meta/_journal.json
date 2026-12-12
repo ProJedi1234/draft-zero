@@ -239,6 +239,13 @@
       "when": 1793235001977,
       "tag": "0033_ledger_subject_group",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797032306067,
+      "tag": "0034_automatic_cards",
+      "breakpoints": true
     }
   ]
 }

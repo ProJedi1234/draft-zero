@@ -169,6 +169,7 @@ async function readPerTurn(
       rerollUsd: sumOf("reroll"),
       rerolls: sql<number>`(count(${generationCalls.id}) filter (where ${partFilter("reroll")}))::int`,
       worldUsd: sumOf("world"),
+      cardsUsd: sumOf("cards"),
       // count(id), not count(*): a passage with no calls still yields one
       // all-NULL joined row, and that is not an unpriced call.
       unpricedCalls: sql<number>`(count(${generationCalls.id}) filter (where ${generationCalls.costUsd} is null))::int`,

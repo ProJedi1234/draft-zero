@@ -7,6 +7,7 @@ import { toast } from "sonner"
 
 import { OfflineChip } from "@/components/offline/offline-chip"
 import { OfflineInert } from "@/components/offline/offline-inert"
+import { AutoCardsSettings } from "@/components/settings/auto-cards-settings"
 import { AtmosphereCard } from "@/components/settings/atmosphere-card"
 import { DeveloperCard } from "@/components/settings/developer-card"
 import { KeyboardCard } from "@/components/settings/keyboard-card"
@@ -203,6 +204,7 @@ function SettingsView({
                 status={localModels}
                 models={models}
                 decisionModels={decisionModels}
+                cards={settings.cards}
                 summarizer={settings.summarizer}
                 atmosphere={settings.atmosphere}
               />
@@ -233,6 +235,12 @@ function SettingsView({
               summarizer={settings.summarizer}
               requireZdr={requireZdr}
               defaultContextWindow={settings.defaultGeneration.contextWindow}
+            />
+
+            <AutoCardsSettings
+              settings={settings}
+              models={models}
+              requireZdr={requireZdr}
             />
 
             <AtmosphereCard

@@ -42,6 +42,7 @@ export interface StoryWorkspacePayload {
   costProfile: StoryCostProfile
   profiles: ModelProfile[]
   defaultProfileId: string | null
+  cardsDefaultInstructions?: string
   requireZdr: boolean
 }
 
@@ -114,6 +115,7 @@ export async function buildStoryWorkspacePayload(
     costProfile,
     profiles,
     defaultProfileId: settings.defaultProfileId,
+    cardsDefaultInstructions: settings.cards.defaultInstructions,
     requireZdr: settings.requireZdr,
   }
 }

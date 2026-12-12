@@ -3,14 +3,14 @@ import Foundation
 /// One editable field of a lorebook entry: the unit of dirty tracking, remote
 /// adoption and PATCH bodies, so a save only ever sends what the writer touched.
 nonisolated enum LorebookField: String, CaseIterable, Sendable {
-    case name, category, keys, content, enabled, alwaysActive, priority, npc
+    case name, category, keys, content, enabled, alwaysActive, priority, npc, autoUpdate, wholeWord
 
     /// Typing waits for a pause; switches and pickers save at once.
     var saveDelay: Duration {
         switch self {
         case .name, .keys, .content: .milliseconds(600)
         case .priority: .milliseconds(400)
-        case .category, .enabled, .alwaysActive, .npc: .zero
+        case .category, .enabled, .alwaysActive, .npc, .autoUpdate, .wholeWord: .zero
         }
     }
 
@@ -18,7 +18,7 @@ nonisolated enum LorebookField: String, CaseIterable, Sendable {
     /// Typed text is kept instead, so a retry can still send it.
     var revertsOnFailure: Bool {
         switch self {
-        case .category, .enabled, .alwaysActive, .priority, .npc: true
+        case .category, .enabled, .alwaysActive, .priority, .npc, .autoUpdate, .wholeWord: true
         case .name, .keys, .content: false
         }
     }
@@ -33,6 +33,8 @@ nonisolated enum LorebookField: String, CaseIterable, Sendable {
         case .alwaysActive: .bool(draft.alwaysActive)
         case .priority: .number(Double(draft.priority))
         case .npc: .bool(draft.npc)
+        case .autoUpdate: .bool(draft.autoUpdate)
+        case .wholeWord: .bool(draft.wholeWord)
         }
     }
 
@@ -47,6 +49,8 @@ nonisolated enum LorebookField: String, CaseIterable, Sendable {
         case .alwaysActive: draft.alwaysActive = entry.alwaysActive
         case .priority: draft.priority = entry.priority
         case .npc: draft.npc = entry.npc ?? false
+        case .autoUpdate: draft.autoUpdate = entry.autoUpdate
+        case .wholeWord: draft.wholeWord = entry.wholeWord
         }
     }
 
@@ -61,6 +65,8 @@ nonisolated enum LorebookField: String, CaseIterable, Sendable {
         if old.alwaysActive != new.alwaysActive { fields.insert(.alwaysActive) }
         if old.priority != new.priority { fields.insert(.priority) }
         if old.npc != new.npc { fields.insert(.npc) }
+        if old.autoUpdate != new.autoUpdate { fields.insert(.autoUpdate) }
+        if old.wholeWord != new.wholeWord { fields.insert(.wholeWord) }
         return fields
     }
 

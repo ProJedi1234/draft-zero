@@ -68,6 +68,7 @@ test("groups spend by purpose, line and model, and by the slot each call served"
   await call("world", "0.003", { subjectGroupId: a.variantGroupId })
   await call("generate", "0.005", { origVariantGroupId: b.variantGroupId })
   await call("world", "0.004", { subjectGroupId: b.variantGroupId })
+  await call("cards", "0.002", { subjectGroupId: a.variantGroupId })
   await call("summarize", "0.001")
   await call("atmosphere", "0")
   await call("illustrate", "0.040")
@@ -99,6 +100,7 @@ test("groups spend by purpose, line and model, and by the slot each call served"
   expect(pictures.parts.map((p) => p.part)).toEqual(["image", "image-prompt"])
   expect(memory.parts).toEqual([
     { part: "world", costUsd: "0.007000000000", calls: 2, unpricedCalls: 0 },
+    { part: "cards", costUsd: "0.002000000000", calls: 1, unpricedCalls: 0 },
     { part: "recap", costUsd: "0.001000000000", calls: 1, unpricedCalls: 0 },
   ])
   expect(memory.models.map((m) => m.modelId).sort()).toEqual(["glm", "haiku"])
@@ -111,6 +113,7 @@ test("groups spend by purpose, line and model, and by the slot each call served"
       rerollUsd: "0.020000000000",
       rerolls: 1,
       worldUsd: "0.003000000000",
+      cardsUsd: "0.002000000000",
       unpricedCalls: 0,
     },
     {
@@ -120,6 +123,7 @@ test("groups spend by purpose, line and model, and by the slot each call served"
       rerollUsd: null,
       rerolls: 0,
       worldUsd: "0.004000000000",
+      cardsUsd: null,
       unpricedCalls: 0,
     },
   ])

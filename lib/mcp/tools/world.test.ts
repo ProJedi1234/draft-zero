@@ -81,7 +81,7 @@ test("world_patch returns only the NPCs it changed", async () => {
   })
   db.next([{ id: "world-mcp-tests" }])
   db.next([])
-  db.next([npc("vell", "Vell"), npc("mara", "Mara")])
+  db.next([{ card: npc("vell", "Vell") }, { card: npc("mara", "Mara") }])
   db.next([])
   const result = await capture(registerWorldPatch).call({
     storyId: "world-mcp-tests",

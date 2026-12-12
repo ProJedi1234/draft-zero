@@ -2,11 +2,18 @@
 // a route handler or an MCP tool alike.
 import "server-only"
 
-import { eq } from "drizzle-orm"
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm"
 
-import { getDb } from "@/lib/db/client"
+import { getDb, type DrizzleTx } from "@/lib/db/client"
+import { lockLoreStory, readCards } from "@/lib/db/lore"
 import { toLorebookEntry } from "@/lib/db/mappers"
-import { lorebookEntries } from "@/lib/db/schema"
+import {
+  lorebookEntries,
+  loreDismissals,
+  loreRevisions,
+  stories,
+} from "@/lib/db/schema"
+import { storyVersionBump } from "@/lib/db/story-version"
 import {
   commitLorebookDelete,
   commitLorebookUpsert,
@@ -21,6 +28,7 @@ import {
   type UpdateLorebookEntryInput,
 } from "@/lib/services/lorebook.schema"
 import { fail, ok, parseInput, type ServiceResult } from "@/lib/services/result"
+import { liveEntries } from "@/lib/story/liveness"
 import type { LorebookEntry } from "@/lib/types"
 
 /**
@@ -42,9 +50,11 @@ export async function createLorebookEntry(
   const db = await getDb()
   const now = new Date().toISOString()
 
-  let inserted
-  try {
-    inserted = await db
+  const result = await db.transaction(async (tx) => {
+    const story = await lockLoreStory(tx, { storyId: input.storyId })
+    if (!story) return fail("not_found", "Story not found.")
+
+    const [inserted] = await tx
       .insert(lorebookEntries)
       .values({
         id,
@@ -54,6 +64,8 @@ export async function createLorebookEntry(
         keysJson: JSON.stringify(input.keys),
         content: input.content,
         npc: input.npc,
+        autoUpdate: input.autoUpdate,
+        wholeWord: input.wholeWord,
         enabled: input.enabled,
         alwaysActive: input.alwaysActive,
         priority: input.priority,
@@ -64,19 +76,25 @@ export async function createLorebookEntry(
       // row already there is the answer both attempts wanted.
       .onConflictDoNothing({ target: lorebookEntries.id })
       .returning()
-  } catch (error) {
-    // A story deleted on another device, or an id that never existed.
-    if (isForeignKeyViolation(error))
-      return fail("not_found", "Story not found.")
-    throw error
-  }
+    if (!inserted) {
+      const { cards } = await readCards(tx, input.storyId)
+      const existing = cards.find((card) => card.id === id)
+      return existing ? ok({ record: existing }) : missingCard()
+    }
 
-  const row = inserted[0] ?? (await readRow(id))
-  if (row === undefined) return fail("not_found", "Lorebook entry not found.")
-
-  const record = toLorebookEntry(row)
-  commitLorebookUpsert(record, ctx.origin)
-  return ok({ record })
+    await tx.delete(loreDismissals).where(
+      and(
+        eq(loreDismissals.storyId, input.storyId),
+        sql`exists (
+        select 1 from json_array_elements_text(${loreDismissals.namesJson}::json) as dismissed(name)
+        where lower(trim(dismissed.name)) = lower(${input.name})
+      )`
+      )
+    )
+    return ok({ record: toLorebookEntry(inserted) })
+  })
+  if (result.ok) commitLorebookUpsert(result.data.record, ctx.origin)
+  return result
 }
 
 /** Patch any mutable field. Bumps updated_at, which is the row's version. */
@@ -94,23 +112,92 @@ export async function updateLorebookEntry(
   if (patch.keys !== undefined) values.keysJson = JSON.stringify(patch.keys)
   if (patch.content !== undefined) values.content = patch.content
   if (patch.npc !== undefined) values.npc = patch.npc
+  if (patch.autoUpdate !== undefined) values.autoUpdate = patch.autoUpdate
+  if (patch.wholeWord !== undefined) values.wholeWord = patch.wholeWord
   if (patch.enabled !== undefined) values.enabled = patch.enabled
   if (patch.alwaysActive !== undefined) values.alwaysActive = patch.alwaysActive
   if (patch.priority !== undefined) values.priority = patch.priority
 
   const db = await getDb()
-  const updated = await db
-    .update(lorebookEntries)
-    .set({ ...values, updatedAt: new Date().toISOString() })
-    .where(eq(lorebookEntries.id, id))
-    .returning()
+  const result = await db.transaction(async (tx) => {
+    const story = await lockLoreStory(tx, { cardId: id })
+    if (!story) return missingCard()
+    const data = await readCards(tx, story.id)
+    const current = data.cards.find((card) => card.id === id)
+    if (!current) return missingCard()
 
-  const row = updated[0]
-  if (row === undefined) return fail("not_found", "Lorebook entry not found.")
+    const revisions = data.revisions.filter(
+      (revision) => revision.loreEntryId === id
+    )
+    const auto = current.origin === "auto"
+    const coupled = auto || revisions.length > 0
+    const contentEdit =
+      (patch.name !== undefined && patch.name !== current.name) ||
+      (patch.category !== undefined && patch.category !== current.category) ||
+      (patch.content !== undefined && patch.content !== current.content) ||
+      (patch.keys !== undefined &&
+        JSON.stringify(patch.keys) !== JSON.stringify(current.keys))
+    const turningOff = current.autoUpdate && patch.autoUpdate === false
 
-  const record = toLorebookEntry(row)
-  commitLorebookUpsert(record, ctx.origin)
-  return ok({ record })
+    if (coupled && (contentEdit || turningOff)) {
+      const name = patch.name ?? current.name
+      const keysJson = JSON.stringify(patch.keys ?? current.keys)
+      const content = patch.content ?? current.content
+      Object.assign(values, { name, keysJson, content })
+      if (contentEdit && auto) {
+        values.origin = "writer"
+        values.anchorEntryId = null
+      }
+
+      const liveIds = new Set(
+        liveEntries(data.entries).map((entry) => entry.id)
+      )
+      const kept =
+        auto && !contentEdit
+          ? revisions
+              .filter((revision) => liveIds.has(revision.entryId))
+              .map((revision) => revision.id)
+          : []
+      if (kept.length > 0) {
+        await tx
+          .update(loreRevisions)
+          .set({ name, keysJson, content })
+          .where(inArray(loreRevisions.id, kept))
+      }
+      if (kept.length < revisions.length) {
+        await tx
+          .delete(loreRevisions)
+          .where(
+            and(
+              eq(loreRevisions.loreEntryId, id),
+              kept.length > 0 ? notInArray(loreRevisions.id, kept) : undefined
+            )
+          )
+      }
+    } else if (!contentEdit && coupled) {
+      // An unchanged field in a full-body PATCH may still differ from the base.
+      delete values.name
+      delete values.category
+      delete values.keysJson
+      delete values.content
+    }
+
+    const now = nextVersion(current.updatedAt)
+    const updatedAt = coupled ? await bumpStory(tx, story.id, now) : now
+    const [updated] = await tx
+      .update(lorebookEntries)
+      .set({ ...values, updatedAt })
+      .where(eq(lorebookEntries.id, id))
+      .returning()
+    if (!updated) return missingCard()
+    if (!coupled) return ok({ record: toLorebookEntry(updated) })
+
+    const { cards } = await readCards(tx, story.id)
+    const record = cards.find((card) => card.id === id)
+    return record ? ok({ record }) : missingCard()
+  })
+  if (result.ok) commitLorebookUpsert(result.data.record, ctx.origin)
+  return result
 }
 
 export async function deleteLorebookEntry(
@@ -122,32 +209,76 @@ export async function deleteLorebookEntry(
   const { id } = parsed.data
 
   const db = await getDb()
-  const deleted = await db
-    .delete(lorebookEntries)
-    .where(eq(lorebookEntries.id, id))
-    .returning({ storyId: lorebookEntries.storyId })
+  const result = await db.transaction(async (tx) => {
+    const story = await lockLoreStory(tx, { cardId: id })
+    if (!story) return missingCard()
+    const { rows, revisions, cards } = await readCards(tx, story.id)
+    const base = rows.find((row) => row.id === id)
+    if (!base) return missingCard()
 
-  const row = deleted[0]
-  if (row === undefined) return fail("not_found", "Lorebook entry not found.")
+    const visible = new Map(cards.map((card) => [card.id, card]))
+    const namesById = new Map<string, string[]>()
+    for (const rev of revisions) {
+      const names = namesById.get(rev.loreEntryId) ?? []
+      names.push(rev.name)
+      namesById.set(rev.loreEntryId, names)
+    }
+    const current = visible.get(id) ?? base
+    const names = [
+      ...new Set([current.name, base.name, ...(namesById.get(id) ?? [])]),
+    ]
+    const normalize = (name: string) => name.trim().toLowerCase()
+    const dismissed = new Set(names.map(normalize))
+    const twins = rows.filter(
+      (row) =>
+        row.id !== id &&
+        row.origin === "auto" &&
+        !visible.has(row.id) &&
+        [row.name, ...(namesById.get(row.id) ?? [])].some((name) =>
+          dismissed.has(normalize(name))
+        )
+    )
+    const ids = [id, ...twins.map((row) => row.id)]
+    const coupled =
+      base.origin === "auto" || namesById.has(id) || twins.length > 0
+    const latest = twins.reduce(
+      (version, row) => (version > row.updatedAt ? version : row.updatedAt),
+      current.updatedAt
+    )
+    const now = nextVersion(latest)
+    const version = coupled ? await bumpStory(tx, story.id, now) : now
 
-  // A delete leaves no row to read a version off, so the deleting clock is the
-  // version. It only has to beat upserts already in flight; the next partition
-  // snapshot re-proves the absence either way.
-  const version = new Date().toISOString()
-  commitLorebookDelete(id, row.storyId, version, ctx.origin)
-  return ok({ storyId: row.storyId, version })
+    await tx.insert(loreDismissals).values({
+      id: crypto.randomUUID(),
+      storyId: story.id,
+      namesJson: JSON.stringify(names),
+      keysJson: JSON.stringify(current.keys),
+      createdAt: version,
+    })
+    await tx.delete(lorebookEntries).where(inArray(lorebookEntries.id, ids))
+    return ok({ storyId: story.id, version, ids })
+  })
+  if (!result.ok) return result
+  const { storyId, version, ids } = result.data
+  for (const deletedId of ids)
+    commitLorebookDelete(deletedId, storyId, version, ctx.origin)
+  return ok({ storyId, version })
 }
 
-async function readRow(id: string) {
-  const db = await getDb()
-  const rows = await db
-    .select()
-    .from(lorebookEntries)
-    .where(eq(lorebookEntries.id, id))
-  return rows[0]
+function missingCard() {
+  return fail("not_found", "Lorebook entry not found.")
 }
 
-function isForeignKeyViolation(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: unknown } } | null)?.cause
-  return cause?.code === "23503"
+function nextVersion(previous: string) {
+  const now = new Date().toISOString()
+  return now > previous ? now : new Date(Date.parse(previous) + 1).toISOString()
+}
+
+async function bumpStory(tx: DrizzleTx, storyId: string, now: string) {
+  const [row] = await tx
+    .update(stories)
+    .set({ updatedAt: storyVersionBump(now) })
+    .where(eq(stories.id, storyId))
+    .returning({ version: stories.updatedAt })
+  return row.version
 }

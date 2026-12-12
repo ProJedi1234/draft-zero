@@ -110,7 +110,7 @@ final class SettingsStore {
     /// Global changes move settings, profiles and follower counts alike.
     func handle(_ event: SyncWireEvent) {
         switch event {
-        case .change(storyId: .none):
+        case .change(storyId: .none, covered: _, entities: _):
             scheduleRefresh()
         case .entity(let entity) where entity.entity == "model-profile" || entity.entity == "app-settings":
             scheduleRefresh()

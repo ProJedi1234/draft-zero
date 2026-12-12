@@ -2,6 +2,8 @@
 // and server actions. Every call reads fresh from Postgres (no caching layer).
 
 import { readWorldData } from "@/lib/db/world"
+import { readCard, readCards, searchCards, type LoreMatch } from "@/lib/db/lore"
+import { foldCards } from "@/lib/lore/fold"
 import { parseStoryFeatures } from "@/lib/world/features"
 
 import {
@@ -43,7 +45,6 @@ import { resolveGenerationSettings } from "@/lib/generation/resolve"
 import { findMissingBlobs, resolveImageBackend } from "@/lib/images/blob-store"
 
 import type { StoryRecord } from "@/lib/store/records"
-import type { StoryFeatures } from "@/lib/services/world.schema"
 import { toStoryRecord } from "@/lib/store/records"
 
 import { getDb, type DrizzleDb, type DrizzleTx } from "./client"
@@ -63,7 +64,6 @@ import {
   toGalleryImages,
   toGenerationDefaults,
   toGenerationSettings,
-  toLorebookEntry,
   toModelProfile,
   toStory,
   toStoryEntry,
@@ -76,7 +76,6 @@ import {
   appSettings,
   composerDrafts,
   generationCalls,
-  lorebookEntries,
   modelProfiles,
   storyEntries,
   storyImages,
@@ -728,7 +727,7 @@ export async function getStory(
   const [
     manuscript,
     imageRows,
-    lorebookRows,
+    lorebookData,
     history,
     recap,
     costRows,
@@ -748,7 +747,9 @@ export async function getStory(
       .from(storyImages)
       .where(and(eq(storyImages.storyId, id), isNull(storyImages.deletedAt)))
       .orderBy(asc(storyImages.imageIndex)),
-    db.select().from(lorebookEntries).where(eq(lorebookEntries.storyId, id)),
+    parseStoryFeatures(storyRow.featuresJson).world?.enabled
+      ? readWorldData(db, id)
+      : readCards(db, id),
     readHistoryState(db, id),
     resolveStoryRecap(id),
     // The story's spend, as a second small SELECT rather than a join onto the
@@ -857,7 +858,7 @@ export async function getStory(
     manuscript.rows,
     manuscript.slots,
     imageRows,
-    lorebookRows,
+    "lore" in lorebookData ? lorebookData.lore : lorebookData.cards,
     history,
     recap?.text ?? "",
     baseline,
@@ -865,9 +866,7 @@ export async function getStory(
     imageCosts,
     manuscript.window
   )
-  if (parseStoryFeatures(storyRow.featuresJson).world?.enabled) {
-    story.world = (await readWorldData(db, id)).state
-  }
+  if ("state" in lorebookData) story.world = lorebookData.state
   return story
 }
 
@@ -920,20 +919,6 @@ export async function getStoryTitle(id: string): Promise<string | null> {
   return row?.title ?? null
 }
 
-/** A story's feature settings, or null when the story does not exist. */
-export async function getStoryFeatures(
-  id: string
-): Promise<StoryFeatures | null> {
-  const db = await getDb()
-  const row = await db
-    .select({ featuresJson: stories.featuresJson })
-    .from(stories)
-    .where(eq(stories.id, id))
-    .limit(1)
-    .then((rows) => rows[0])
-  return row ? parseStoryFeatures(row.featuresJson) : null
-}
-
 /**
  * The two fields the image route needs to find an illustration's bytes.
  *
@@ -977,28 +962,24 @@ export async function getGenerationBaseline(): Promise<GenerationBaseline> {
 
 /** One story's lorebook entries, ordered name ASC. */
 export async function listLorebookEntries(
-  storyId: string
+  storyId: string,
+  moment?: { beforePosition: number } | { excludingVariantGroupId: string }
 ): Promise<LorebookEntry[]> {
-  const db = await getDb()
-  const rows = await db
-    .select()
-    .from(lorebookEntries)
-    .where(eq(lorebookEntries.storyId, storyId))
-    .orderBy(asc(lorebookEntries.name))
-  return rows.map(toLorebookEntry)
+  const data = await readCards(await getDb(), storyId)
+  if (moment === undefined) return data.cards
+  const entries =
+    "beforePosition" in moment
+      ? data.entries.filter((entry) => entry.position < moment.beforePosition)
+      : data.entries.filter(
+          (entry) => entry.variantGroupId !== moment.excludingVariantGroupId
+        )
+  return foldCards(data.rows, data.revisions, entries, data.storyVersion)
 }
 
 export async function getLorebookEntry(
   id: string
 ): Promise<LorebookEntry | null> {
-  const db = await getDb()
-  const row = await db
-    .select()
-    .from(lorebookEntries)
-    .where(eq(lorebookEntries.id, id))
-    .limit(1)
-    .then((rows) => rows[0])
-  return row ? toLorebookEntry(row) : null
+  return readCard(await getDb(), id)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1261,13 +1242,7 @@ export async function searchStoryEntries(
   return rows
 }
 
-export interface LoreMatch {
-  id: string
-  storyId: string
-  storyTitle: string
-  name: string
-  content: string
-}
+export type { LoreMatch } from "@/lib/db/lore"
 
 /**
  * Lorebook entries whose name or content matches `needle` (already
@@ -1279,30 +1254,7 @@ export async function searchLorebookContent(
   needle: string,
   storyId?: string
 ): Promise<LoreMatch[]> {
-  const db = await getDb()
-  const pattern = `%${needle}%`
-  const rows = await db
-    .select({
-      id: lorebookEntries.id,
-      storyId: lorebookEntries.storyId,
-      storyTitle: stories.title,
-      name: lorebookEntries.name,
-      content: lorebookEntries.content,
-    })
-    .from(lorebookEntries)
-    .innerJoin(stories, eq(lorebookEntries.storyId, stories.id))
-    .where(
-      and(
-        or(
-          ilike(lorebookEntries.name, pattern),
-          ilike(lorebookEntries.content, pattern)
-        ),
-        storyId === undefined ? undefined : eq(lorebookEntries.storyId, storyId)
-      )
-    )
-    .orderBy(asc(lorebookEntries.storyId), asc(lorebookEntries.name))
-    .limit(SEARCH_ROW_CAP)
-  return rows
+  return searchCards(await getDb(), `%${needle}%`, storyId, SEARCH_ROW_CAP)
 }
 
 /** Every profile, in the writer's order. */
@@ -1373,6 +1325,13 @@ export async function getAppSettings(): Promise<AppSettings> {
       defaultProfileId: null,
       // Null, not the built-in id: the install follows whatever the app thinks
       // the right summarizer is rather than freezing today's answer.
+      cardsPassagesBetweenUpdates: 4,
+      cardsModelId: null,
+      cardsThinking: "off" as const,
+      cardsProviderTag: null,
+      cardsZdr: false,
+      cardsDefaultInstructions: "",
+      cardsDisabledCategoriesJson: "[]",
       summaryModelId: null,
       summaryThinking: "off" as const,
       summaryProviderTag: null,

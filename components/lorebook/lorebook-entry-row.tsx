@@ -33,6 +33,11 @@ export function LorebookEntryRow({
         <span className="min-w-0 flex-1 truncate text-sm font-medium">
           {entry.name}
         </span>
+        {entry.origin === "auto" && (
+          <Badge variant="outline" className="shrink-0 text-[10px]">
+            Auto
+          </Badge>
+        )}
         {entry.alwaysActive && (
           <Badge variant="secondary" className="shrink-0 text-[10px]">
             Always

@@ -143,6 +143,7 @@ export type GenerationRequestKind =
   | "retry"
   | "continue"
   | "world"
+  | "cards"
   | "summarize"
   | "atmosphere"
   | "illustrate-prompt"
@@ -213,6 +214,7 @@ export type SpendPart =
   | "image"
   | "image-prompt"
   | "world"
+  | "cards"
   | "recap"
   | "atmosphere"
 
@@ -245,6 +247,7 @@ export interface TurnSpendRow {
   rerollUsd: string | null
   rerolls: number
   worldUsd: string | null
+  cardsUsd: string | null
   unpricedCalls: number
 }
 
@@ -861,6 +864,12 @@ export type LorebookCategory =
   "character" | "class" | "location" | "faction" | "item" | "event" | "concept"
 
 export interface LorebookEntry {
+  // Older persisted workspace snapshots predate automatic cards.
+  origin?: "writer" | "auto"
+  autoUpdate?: boolean
+  wholeWord?: boolean
+  anchorEntryId?: string | null
+  anchorPosition?: number | null
   npc: boolean
   id: string
   /** Owning story. Lore is scoped per story — there is no global lorebook. */
@@ -885,8 +894,21 @@ export interface LorebookEntry {
 /** Input for creating a lorebook entry. The owning story is passed separately. */
 export type NewLorebookEntry = Omit<
   LorebookEntry,
-  "id" | "storyId" | "createdAt" | "updatedAt"
+  | "id"
+  | "storyId"
+  | "createdAt"
+  | "updatedAt"
+  | "origin"
+  | "anchorEntryId"
+  | "anchorPosition"
 >
+
+export type CardsSettings = Omit<GenerationIdentity, "modelId"> & {
+  modelId: string | null
+  passagesBetweenUpdates: number
+  defaultInstructions: string
+  disabledCategories: LorebookCategory[]
+}
 
 /** App-level settings (settings page). */
 export interface AppSettings {
@@ -915,6 +937,7 @@ export interface AppSettings {
    * opened, meaning "the built-in default", which keeps improving.
    */
   summarizer: SummarizerSettings
+  cards: CardsSettings
   /**
    * What picks a story's tint once the scene has moved — the same bundle,
    * app-wide for the same reason: naming the mood of a passage is one job, and

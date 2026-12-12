@@ -9,6 +9,7 @@ import { getDb } from "@/lib/db/client"
 import { getAppSettings } from "@/lib/db/queries"
 import { appSettings } from "@/lib/db/schema"
 import { clearAtmosphereBreaker } from "@/lib/generation/atmosphere"
+import { resetCardsBreaker } from "@/lib/generation/cards"
 import { clearWorldBreaker } from "@/lib/generation/world"
 import { resolveOpenRouterKey } from "@/lib/generation/key"
 import { fetchKeyMetadata } from "@/lib/generation/key-check"
@@ -63,6 +64,19 @@ export const updateAppSettings: Service<UpdateAppSettingsInput> = async (
     values.summaryMaxTokens = maxTokens
     // The world pass runs on the summarizer's model.
     clearWorldBreaker()
+  }
+  if (patch.cards || patch.summarizer) resetCardsBreaker()
+  if (patch.cards) {
+    const cards = patch.cards
+    values.cardsModelId = cards.modelId?.trim() || null
+    values.cardsThinking = cards.thinking
+    values.cardsProviderTag = cards.providerTag
+    values.cardsZdr = cards.zdr
+    values.cardsDefaultInstructions = cards.defaultInstructions
+    values.cardsPassagesBetweenUpdates = cards.passagesBetweenUpdates
+    values.cardsDisabledCategoriesJson = JSON.stringify(
+      cards.disabledCategories
+    )
   }
   if (patch.atmosphere !== undefined) {
     const {

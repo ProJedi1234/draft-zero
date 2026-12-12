@@ -12,7 +12,6 @@ import "server-only"
 import { and, eq, gt, isNull } from "drizzle-orm"
 
 import { readWorldData } from "@/lib/db/world"
-import { foldWorld } from "@/lib/world/fold"
 import { getDb } from "@/lib/db/client"
 import { appendEntryCore, touchStoryRow } from "@/lib/db/entry-writes"
 import { recordOp } from "@/lib/db/journal"
@@ -559,11 +558,10 @@ export const loadEntryContext: Service<
   const { storyId, entryId } = parsed.data
 
   try {
-    const [story, lorebookEntries, models] = await Promise.all([
+    const [story, models] = await Promise.all([
       // Full manuscript, deliberately: this viewer answers "what was this
       // passage told", and the passage may sit anywhere in the story.
       getStoryFull(storyId),
-      listLorebookEntries(storyId),
       // Cached for an hour in-process, so this is nearly free — see models.ts.
       listModels(),
     ])
@@ -572,16 +570,20 @@ export const loadEntryContext: Service<
     const index = story.entries.findIndex((entry) => entry.id === entryId)
     if (index === -1) return ok(null)
 
-    if (story.features.world?.enabled) {
-      const world = await readWorldData(await getDb(), storyId)
-      const position = story.entries[index].position ?? Infinity
-      story.world = foldWorld(
-        storyId,
-        world.entries.filter((entry) => entry.position < position),
-        world.lore,
-        world.patches
-      )
-    }
+    const position = story.entries[index].position
+    const world = story.features.world?.enabled
+      ? await readWorldData(
+          await getDb(),
+          storyId,
+          position === undefined ? undefined : position - 1
+        )
+      : null
+    if (world) story.world = world.state
+    const lorebookEntries =
+      world?.lore ??
+      (await listLorebookEntries(storyId, {
+        beforePosition: position ?? Infinity,
+      }))
 
     const contextWindow = await requestContextWindow(story, models)
 

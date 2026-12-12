@@ -15,4 +15,5 @@ nonisolated struct WorkspacePayload: Codable, Sendable {
     var profiles: [ModelProfile]
     var defaultProfileId: String?
     var requireZdr: Bool
+    var cardsDefaultInstructions: String?
 }

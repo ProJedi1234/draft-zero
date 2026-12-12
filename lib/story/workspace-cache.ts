@@ -33,7 +33,12 @@ import type { StoryWorkspacePayload } from "@/lib/story/workspace-payload"
 export const WORKSPACE_CACHE_LIMIT = 20
 
 const cache = new Map<string, StoryWorkspacePayload>()
-const inFlight = new Map<string, Promise<FetchOutcome>>()
+interface WorkspaceRead {
+  revision: string
+  request: Promise<FetchOutcome>
+  trailing?: Promise<FetchOutcome>
+}
+const inFlight = new Map<string, WorkspaceRead>()
 const listeners = new Set<() => void>()
 
 export type FetchOutcome =
@@ -204,17 +209,25 @@ export function cachedStoryIds(): string[] {
   return [...cache.keys()]
 }
 
-/**
- * One request per story in flight at a time. Two callers asking at once — the
- * mount and the revision effect firing in the same tick — share the answer
- * rather than racing two reads of the same eight queries.
- */
-export function fetchWorkspacePayload(storyId: string): Promise<FetchOutcome> {
+// A sync revision can arrive after the server took its snapshot. Collapse
+// that burst into one read that starts after the current request settles.
+export function fetchWorkspacePayload(
+  storyId: string,
+  revision: string
+): Promise<FetchOutcome> {
   const existing = inFlight.get(storyId)
-  if (existing !== undefined) return existing
+  if (existing) {
+    if (existing.revision === revision && !existing.trailing)
+      return existing.request
+    existing.revision = revision
+    return (existing.trailing ??= existing.request.then(() =>
+      fetchWorkspacePayload(storyId, existing.revision)
+    ))
+  }
 
   const request = (async (): Promise<FetchOutcome> => {
     try {
+      const issueSeq = clientStore.currentIngestSeq()
       const res = await fetch(
         `/api/story/${encodeURIComponent(storyId)}/workspace`,
         { cache: "no-store" }
@@ -223,9 +236,6 @@ export function fetchWorkspacePayload(storyId: string): Promise<FetchOutcome> {
       if (!res.ok)
         return { kind: "error", message: `Request failed (${res.status}).` }
       const payload = (await res.json()) as StoryWorkspacePayload
-      // Captured before the adopt so the store's sweep guard is honest about
-      // what was learned while this request was in flight.
-      const issueSeq = clientStore.currentIngestSeq()
       putCachedPayload(storyId, payload)
       // The payload already carries this story's whole lorebook, read by the
       // same query the lore snapshot would run. Adopting it here is what makes
@@ -242,6 +252,6 @@ export function fetchWorkspacePayload(storyId: string): Promise<FetchOutcome> {
     }
   })()
 
-  inFlight.set(storyId, request)
+  inFlight.set(storyId, { revision, request })
   return request
 }

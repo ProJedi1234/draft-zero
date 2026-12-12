@@ -4,8 +4,11 @@ import type { WorldIo } from "@/lib/generation/world"
 import type { WorldPatch } from "@/lib/world/fold"
 import type { WorldOp } from "@/lib/services/world.schema"
 mock.module("server-only", () => ({}))
-const { runWorldForStory, resetWorldState } =
+const { clearWorldBreaker: resetWorldState } =
   await import("@/lib/generation/world")
+const { runPostTurnForStory } = await import("@/lib/generation/post-turn")
+const runWorldForStory = (storyId: string, entryId: string, world: WorldIo) =>
+  runPostTurnForStory(storyId, entryId, { world })
 const SUMMARIZER = {
   modelId: null,
   thinking: "off" as const,
@@ -529,4 +532,59 @@ test("a failed earlier pass stops the drain, and the next turn retries it first"
   fail = false
   await runWorldForStory(story.id, "p2", r.io)
   expect(r.patches.map((p) => p.entryId)).toEqual(["p0", "p1", "p2"])
+})
+
+test("the world pass folds cards through its target and takes the highest-ranked eight NPCs", async () => {
+  const r = manuscriptRig(2)
+  const load = r.io.load
+  const prefixCards = Array.from({ length: 11 }, (_, i) => ({
+    ...NPC,
+    id: `npc-${String(i).padStart(2, "0")}`,
+    priority: i === 10 ? 70 : 40,
+  }))
+  const through: (number | undefined)[] = []
+  r.io.load = async (id, throughPosition) => {
+    through.push(throughPosition)
+    const data = await load(id)
+    return {
+      ...data,
+      lore:
+        throughPosition === undefined
+          ? [{ ...NPC, id: "future-card", priority: 100 }, ...prefixCards]
+          : prefixCards,
+    }
+  }
+  const complete = r.io.complete
+  r.io.complete = async (request) => {
+    const result = await complete(request)
+    const payload = JSON.parse(request.user)
+    return {
+      ...result,
+      text: JSON.stringify({
+        minutesElapsed: 0,
+        npcs: payload.npcs.map(({ loreEntryId }: { loreEntryId: string }) => ({
+          loreEntryId,
+          mind: "Watching.",
+          memories: [],
+        })),
+      }),
+    }
+  }
+  await runWorldForStory(story.id, "p0", r.io)
+  expect(through).toEqual([undefined, r.entries[0].position])
+  expect(
+    JSON.parse(r.requests[0].user).npcs.map(
+      ({ loreEntryId }: { loreEntryId: string }) => loreEntryId
+    )
+  ).toEqual([
+    "npc-10",
+    "npc-00",
+    "npc-01",
+    "npc-02",
+    "npc-03",
+    "npc-04",
+    "npc-05",
+    "npc-06",
+  ])
+  expect(r.patches).toHaveLength(1)
 })

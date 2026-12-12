@@ -20,6 +20,7 @@ struct ModelChoiceRows: View {
     let requireZdr: Bool
     let policies: AccountZdrPolicies
     let endpoints: ModelEndpointsLoader
+    var inheritsModelSettings = false
     var zdrHint = "Only providers that keep nothing."
     let onModelChange: (String?) -> Void
     let onProviderChange: (String?) -> Void
@@ -44,19 +45,21 @@ struct ModelChoiceRows: View {
         } else {
             ModelPickerRow(models: models, selection: resolvedId, zdr: bundleZdr) { onModelChange($0) }
         }
-        ProviderPickerRow(
-            modelId: resolvedId,
-            models: models,
-            selection: providerTag,
-            zdr: bundleZdr || accountEnforced,
-            endpoints: endpoints,
-            onSelect: onProviderChange
-        )
-        ThinkingPicker(reasoning: model?.reasoning, selection: $thinking)
-        ZdrToggle(
-            isOn: $zdr,
-            lock: model?.local != nil ? .local : ZdrLock.resolve(accountEnforced: accountEnforced, requireZdr: requireZdr),
-            hint: zdrHint
-        )
+        if !inheritsModelSettings || modelId != nil {
+            ProviderPickerRow(
+                modelId: resolvedId,
+                models: models,
+                selection: providerTag,
+                zdr: bundleZdr || accountEnforced,
+                endpoints: endpoints,
+                onSelect: onProviderChange
+            )
+            ThinkingPicker(reasoning: model?.reasoning, selection: $thinking)
+            ZdrToggle(
+                isOn: $zdr,
+                lock: model?.local != nil ? .local : ZdrLock.resolve(accountEnforced: accountEnforced, requireZdr: requireZdr),
+                hint: zdrHint
+            )
+        }
     }
 }

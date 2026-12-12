@@ -2,7 +2,7 @@
 // Isomorphic, like every schema.ts under lib/services.
 import { z } from "zod"
 
-import { isValidEntityId } from "@/lib/store/records"
+import { isValidEntityId } from "@/lib/store/entity-id"
 
 /**
  * An id as the store accepts it. `message` is the sentence the old action

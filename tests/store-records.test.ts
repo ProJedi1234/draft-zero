@@ -47,6 +47,7 @@ describe("isValidEntityId", () => {
 
 function storyRow(overrides: Partial<StoryRow> = {}): StoryRow {
   return {
+    cardsSincePosition: null,
     featuresJson: null,
     id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
     title: "The Salt Road",

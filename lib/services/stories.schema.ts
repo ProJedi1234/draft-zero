@@ -2,7 +2,7 @@
 // contract. Isomorphic: no server imports, so a contract package can lift it.
 import { z } from "zod"
 
-import { storyFeatures } from "@/lib/services/world.schema"
+import { storyFeatures, storyFeaturesPatch } from "@/lib/services/world.schema"
 import { entityId } from "@/lib/services/schema"
 import {
   isContextWindow,
@@ -49,7 +49,7 @@ export const createStoryInput = z.object({
 })
 
 export const storyMetaPatch = z.object({
-  features: storyFeatures.optional(),
+  features: storyFeaturesPatch.optional(),
   title: z.string().trim().min(1, "Title can't be empty.").optional(),
   description: z.string().optional(),
   genre: z.string().optional(),

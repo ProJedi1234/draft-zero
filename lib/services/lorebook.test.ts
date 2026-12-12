@@ -33,6 +33,14 @@ function row(overrides: Record<string, unknown> = {}) {
   }
 }
 
+function lockStory() {
+  db.next([{ id: STORY, updatedAt: "2026-09-23T00:00:00.000Z" }])
+}
+
+function foldedRows(overrides: Record<string, unknown> = {}) {
+  db.next([{ storyVersion: "2026-09-23T00:00:00.000Z", card: row(overrides) }])
+}
+
 let bus: Awaited<ReturnType<typeof captureBus>>
 
 beforeEach(async () => {
@@ -44,6 +52,7 @@ afterEach(() => bus.stop())
 
 describe("createLorebookEntry", () => {
   test("inserts with defaults, returns the record and publishes it", async () => {
+    lockStory()
     db.next([row()])
     const result = await lorebook.createLorebookEntry(
       { storyId: STORY, id: ENTRY, name: "  Vell  " },
@@ -53,8 +62,11 @@ describe("createLorebookEntry", () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(lorebookEntryWriteOutput.parse(result.data).record.id).toBe(ENTRY)
-    expect(db.argsOf(0, "values")?.[0]).toMatchObject({
+    expect(db.argsOf(0, "for")).toEqual(["update"])
+    expect(db.argsOf(1, "values")?.[0]).toMatchObject({
       npc: false,
+      autoUpdate: false,
+      wholeWord: false,
       id: ENTRY,
       name: "Vell",
       category: "concept",
@@ -79,14 +91,19 @@ describe("createLorebookEntry", () => {
   })
 
   test("a retried id reads back the row the first attempt wrote", async () => {
+    lockStory()
     db.next([])
-    db.next([row({ name: "First" })])
+    foldedRows({ name: "First" })
     const result = await lorebook.createLorebookEntry(
       { storyId: STORY, id: ENTRY, name: "Second" },
       CTX
     )
     expect(result.ok && result.data.record.name).toBe("First")
-    expect(db.statements.map((s) => s.root)).toEqual(["insert", "select"])
+    expect(db.statements.map((s) => s.root)).toEqual([
+      "select",
+      "insert",
+      "select",
+    ])
   })
 
   test("rejects in the old action's order, with its sentences", async () => {
@@ -106,13 +123,15 @@ describe("createLorebookEntry", () => {
 
 describe("updateLorebookEntry", () => {
   test("patches only the given fields and bumps updated_at", async () => {
+    lockStory()
+    foldedRows()
     db.next([row({ content: "Changed." })])
     const result = await lorebook.updateLorebookEntry(
       { id: ENTRY, patch: { content: "Changed.", keys: ["a", "b"] } },
       CTX
     )
     expect(result.ok).toBe(true)
-    const set = db.argsOf(0, "set")?.[0] as Record<string, unknown>
+    const set = db.argsOf(2, "set")?.[0] as Record<string, unknown>
     expect(Object.keys(set).sort()).toEqual([
       "content",
       "keysJson",
@@ -152,11 +171,17 @@ describe("updateLorebookEntry", () => {
 
 describe("deleteLorebookEntry", () => {
   test("returns the owning story and the deleting clock", async () => {
-    db.next([{ storyId: STORY }])
+    lockStory()
+    foldedRows()
     const result = await lorebook.deleteLorebookEntry({ id: ENTRY }, CTX)
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(deleteLorebookEntryOutput.parse(result.data).storyId).toBe(STORY)
+    expect(db.argsOf(2, "values")?.[0]).toMatchObject({
+      namesJson: '["Vell"]',
+      keysJson: '["vell"]',
+      storyId: STORY,
+    })
     expect(bus.events).toEqual([
       expect.objectContaining({
         kind: "entity",
@@ -178,19 +203,22 @@ describe("deleteLorebookEntry", () => {
 })
 
 test("NPC opt-in survives create, patch and the sync record", async () => {
+  lockStory()
   db.next([row({ npc: true })])
   const created = await lorebook.createLorebookEntry(
     { storyId: STORY, name: "Vell", npc: true },
     CTX
   )
   expect(created.ok && created.data.record.npc).toBe(true)
-  expect(db.argsOf(0, "values")?.[0]).toMatchObject({ npc: true })
+  expect(db.argsOf(1, "values")?.[0]).toMatchObject({ npc: true })
   expect(bus.events[0]).toMatchObject({ data: { npc: true } })
+  lockStory()
+  foldedRows({ npc: true })
   db.next([row({ npc: false })])
   const updated = await lorebook.updateLorebookEntry(
     { id: ENTRY, patch: { npc: false } },
     CTX
   )
   expect(updated.ok && updated.data.record.npc).toBe(false)
-  expect(db.argsOf(1, "set")?.[0]).toMatchObject({ npc: false })
+  expect(db.argsOf(5, "set")?.[0]).toMatchObject({ npc: false })
 })

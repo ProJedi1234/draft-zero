@@ -44,6 +44,16 @@ struct SettingsForm: View {
                     defaultContextWindow: editors.defaults.value.contextWindow
                 )
                 .id(SettingsSectionID.summarizer)
+                if payload.settings.cards != nil {
+                    CardsSection(
+                        editor: editors.cards,
+                        summarizerModelId: editors.summarizer.value.modelId ?? BuiltInModels.summarizer,
+                        models: payload.models,
+                        requireZdr: requireZdr,
+                        policies: store.policies
+                    )
+                    .id(SettingsSectionID.cards)
+                }
                 AtmosphereSection(
                     editor: editors.atmosphere,
                     models: payload.models,

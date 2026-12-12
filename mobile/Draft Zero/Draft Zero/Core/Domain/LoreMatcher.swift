@@ -101,9 +101,49 @@ nonisolated enum LoreMatcher {
         for key in entry.keys {
             let needle = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if needle.isEmpty { continue }
-            if haystack.contains(needle) { return key }
+            if !entry.wholeWord {
+                if haystack.contains(needle) { return key }
+            } else if matchesWholeKey(needle, in: haystack) {
+                return key
+            }
         }
         return nil
+    }
+
+    private static let unspacedScript: NSRegularExpression = {
+        do {
+            return try NSRegularExpression(
+                pattern: #"[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]"#
+            )
+        } catch {
+            fatalError("Invalid lore script pattern: \(error)")
+        }
+    }()
+
+    private static func matchesWholeKey(_ needle: String, in haystack: String) -> Bool {
+        if unspacedScript.firstMatch(in: needle, range: NSRange(needle.startIndex..., in: needle)) != nil {
+            return haystack.range(of: needle, options: .literal) != nil
+        }
+
+        let scalars = haystack.unicodeScalars
+        var start = scalars.startIndex
+        while let match = haystack.range(of: needle, options: .literal, range: start..<scalars.endIndex) {
+            let left = match.lowerBound == scalars.startIndex || !isWordScalar(scalars[scalars.index(before: match.lowerBound)])
+            let right = match.upperBound == scalars.endIndex || !isWordScalar(scalars[match.upperBound])
+            if left && right { return true }
+            start = scalars.index(after: match.lowerBound)
+        }
+        return false
+    }
+
+    private static func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .letterNumber, .otherNumber:
+            true
+        default:
+            false
+        }
     }
 
     /// Priority descending, then depth ascending, then id ascending.

@@ -17,6 +17,7 @@ export interface TurnFigures {
   take: number
   reroll: number
   world: number
+  cards: number
   /** False when no call in the turn was priced, so zero means "unknown". */
   known: boolean
 }
@@ -31,16 +32,18 @@ export function turnFigures(row: TurnSpendRow): TurnFigures {
   const take = parse(row.takeUsd)
   const reroll = parse(row.rerollUsd)
   const world = parse(row.worldUsd)
+  const cards = parse(row.cardsUsd ?? null)
   return {
     take: take ?? 0,
     reroll: reroll ?? 0,
     world: world ?? 0,
-    known: take !== null || reroll !== null || world !== null,
+    cards: cards ?? 0,
+    known: take !== null || reroll !== null || world !== null || cards !== null,
   }
 }
 
 export function turnTotal(figures: TurnFigures): number {
-  return figures.take + figures.reroll + figures.world
+  return figures.take + figures.reroll + figures.world + figures.cards
 }
 
 export interface StripLayout {
@@ -80,6 +83,7 @@ export function bucketTurns(
       take: 0,
       reroll: 0,
       world: 0,
+      cards: 0,
       known: false,
       first: slice[0],
       last: slice[slice.length - 1],
@@ -89,6 +93,7 @@ export function bucketTurns(
       bucket.take += figures.take
       bucket.reroll += figures.reroll
       bucket.world += figures.world
+      bucket.cards += figures.cards
       bucket.known ||= figures.known
     }
     buckets.push(bucket)

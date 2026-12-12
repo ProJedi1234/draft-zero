@@ -22,7 +22,13 @@ import type { Story } from "@/lib/types"
  * Self-contained — nothing outside needs these values, so the autosaves and the
  * fields that follow the server live here rather than in the panel.
  */
-export function PromptSection({ story }: { story: Story }) {
+export function PromptSection({
+  story,
+  cardsDefaultInstructions,
+}: {
+  story: Story
+  cardsDefaultInstructions?: string
+}) {
   // Unique per mounted instance: the desktop panel and the mobile sheet can be
   // in the DOM at once, and duplicate ids would cross-wire the labels.
   const uid = React.useId()
@@ -147,7 +153,10 @@ export function PromptSection({ story }: { story: Story }) {
           above changes what the model reads, and this changes nothing but the
           room it is read in. */}
       <AtmosphereRow story={story} />
-      <LivingWorldControls story={story} />
+      <LivingWorldControls
+        cardsDefaultInstructions={cardsDefaultInstructions}
+        story={story}
+      />
     </div>
   )
 }

@@ -29,6 +29,7 @@ const STUB_HEIGHT = 1
 const SEGMENTS = [
   { key: "take", part: "take", label: "story" },
   { key: "reroll", part: "reroll", label: "re-rolls" },
+  { key: "cards", part: "cards", label: "auto-cards" },
   { key: "world", part: "world", label: "world" },
 ] as const satisfies readonly {
   key: keyof Omit<TurnFigures, "known">
@@ -216,7 +217,7 @@ function TurnStrip({
                         key === "reroll" ? `url(#${hatchId})` : "currentColor"
                       }
                       className={
-                        key === "world"
+                        key === "world" || key === "cards"
                           ? purposeInk("memory")
                           : purposeInk("story")
                       }

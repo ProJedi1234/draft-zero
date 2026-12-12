@@ -25,6 +25,39 @@ struct LoreMatcherTests {
         #expect(matches[2].triggeredBy == nil)
     }
 
+    @Test(arguments: [
+        ("Eve", "Eve’s book", true, true),
+        ("Eve", "never", true, false),
+        ("Eve", "never, then Eve", true, true),
+        ("Eve", "never", false, true),
+        ("Eve", "Eve2", true, false),
+        ("Eve", "9Eve", true, false),
+        ("Eve", "İEve", true, false),
+        ("Eve", "Eve\u{301}", true, false),
+        ("Eve", "_Eve_", true, true),
+        ("A+B", "The code A+B.", true, true),
+        ("A+B", "The code AAAB.", true, false),
+        ("王城", "來到王城之前", true, true),
+        ("かな", "ひらがなとかな文字", true, true),
+        ("カナ", "アイウカナエオ", true, true),
+        ("บาง", "เมฆบางส่วน", true, true),
+        ("ລາວ", "ຄົນລາວມາ", true, true),
+        ("ខ្មែរ", "ភាសាខ្មែរមាន", true, true),
+        ("မြန်မာ", "ပြည်ထောင်စုမြန်မာနိုင်ငံ", true, true),
+    ])
+    func wholeWordBoundaries(key: String, text: String, wholeWord: Bool, matched: Bool) {
+        var card = entry("a", name: key, keys: [key])
+        card.wholeWord = wholeWord
+        #expect(LoreMatcher.matchBrief([card], brief: text).first?.matchedKey == (matched ? key : nil))
+    }
+
+    @Test func wholeWordsApplyDuringCascade() {
+        let first = entry("a", name: "Wren", keys: ["Wren"], content: "Wren never leaves home.")
+        var second = entry("b", name: "Eve", keys: ["Eve"])
+        second.wholeWord = true
+        #expect(LoreMatcher.matchBrief([first, second], brief: "Wren greets us.").map(\.entry.id) == ["a"])
+    }
+
     @Test func selectionHonoursMutesAndBudget() {
         let long = String(repeating: "x", count: LoreMatcher.briefLoreCharBudget)
         let entries = [

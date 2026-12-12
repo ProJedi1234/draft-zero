@@ -34,6 +34,11 @@ export function LoreEntryCard({ match }: { match: LoreMatch }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-1">
+        {entry.origin === "auto" && (
+          <Badge variant="outline" className="text-[10px]">
+            Auto
+          </Badge>
+        )}
         {matchedKey === null ? (
           <Badge
             variant="secondary"

@@ -23,6 +23,7 @@ function turn(
     rerollUsd: null,
     rerolls: 0,
     worldUsd: null,
+    cardsUsd: null,
     unpricedCalls: 0,
     ...rest,
   }
@@ -55,6 +56,12 @@ describe("stripLayout", () => {
 })
 
 describe("turn figures", () => {
+  test("a card pass alone can price a turn and contributes to its bucket", () => {
+    const [bucket] = bucketTurns([turn(1, null, { cardsUsd: "0.0012" })], 1)
+    expect(bucket.known).toBe(true)
+    expect(turnTotal(bucket)).toBeCloseTo(0.0012)
+  })
+
   test("an unpriced turn is unknown, not free", () => {
     const figures = turnFigures(turn(2, null))
     expect(figures.known).toBe(false)

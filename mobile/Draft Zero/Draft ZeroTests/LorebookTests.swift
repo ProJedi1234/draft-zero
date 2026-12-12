@@ -56,6 +56,30 @@ struct LorebookLedgerTests {
         #expect(ledger.entry("a") == original)
     }
 
+    @Test func aMissingDeleteReleasesThePendingTombstone() {
+        var ledger = LorebookLedger()
+        var card = entry("a", name: "Eve")
+        card.origin = .auto
+        ledger.upsert(card)
+        _ = ledger.beginDelete("a")
+        ledger.cancelDelete("a", restoring: nil)
+        #expect(ledger.entry("a") == nil)
+        #expect(ledger.tombstones["a"] == nil)
+        ledger.applySnapshot([card], issuedAt: ledger.ingestSeq)
+        #expect(ledger.entry("a") == card)
+    }
+
+    @Test func aMissingDeleteKeepsAConfirmedTombstone() {
+        var ledger = LorebookLedger()
+        let card = entry("a", name: "Eve")
+        ledger.upsert(card)
+        _ = ledger.beginDelete("a")
+        ledger.delete("a", version: card.updatedAt)
+        ledger.cancelDelete("a", restoring: nil)
+        ledger.applySnapshot([card], issuedAt: ledger.ingestSeq)
+        #expect(ledger.entry("a") == nil)
+    }
+
     @Test func snapshotSweepsOnlyRowsItCouldHaveSeen() {
         var ledger = LorebookLedger()
         ledger.upsert(entry("a", name: "Old"))
@@ -178,6 +202,8 @@ private final class FakeLoreServer {
         if case .string(let name)? = patch["name"] { row.name = name }
         if case .string(let content)? = patch["content"] { row.content = content }
         if case .bool(let enabled)? = patch["enabled"] { row.enabled = enabled }
+        if case .bool(let autoUpdate)? = patch["autoUpdate"] { row.autoUpdate = autoUpdate }
+        if case .bool(let wholeWord)? = patch["wholeWord"] { row.wholeWord = wholeWord }
         if case .number(let priority)? = patch["priority"] { row.priority = Int(priority) }
         clock += 1
         row.updatedAt = "2026-09-\(clock)T00:00:00.000Z"
@@ -227,6 +253,25 @@ struct LorebookEntryEditorTests {
         #expect(editor.base.content == "Keeper of the Lantern.")
     }
 
+    @Test func cardsSwitchesSaveWithoutSendingAnAdoptingEdit() async {
+        var card = entry("a", name: "Eve", content: "A traveler.")
+        card.origin = .auto
+        card.autoUpdate = true
+        card.wholeWord = true
+        let server = FakeLoreServer(card)
+        let editor = LorebookEntryEditor(entry: card, write: server.write)
+        #expect(editor.draft.autoUpdate && editor.draft.wholeWord)
+
+        editor.draft.autoUpdate = false
+        editor.draft.wholeWord = false
+        await editor.save()
+
+        #expect(server.patches == [["autoUpdate": .bool(false), "wholeWord": .bool(false)]])
+        #expect(editor.dirty.isEmpty)
+        #expect(editor.displayed.origin == .auto)
+        #expect(!editor.displayed.autoUpdate && !editor.displayed.wholeWord)
+    }
+
     @Test func blankNameIsNeverSent() async {
         let server = FakeLoreServer(entry("a", name: "Wren"))
         let editor = LorebookEntryEditor(entry: server.row, write: server.write)
@@ -261,12 +306,12 @@ struct LorebookEntryEditorTests {
 
 @MainActor
 struct LorebookModelTests {
-    private func makeModel() -> LorebookModel {
+    private func makeModel(notices: NoticeCenter? = nil) -> LorebookModel {
         LorebookModel(
             storyId: "story",
             api: APIClient(baseURL: URL(filePath: "/dev/null"), origin: "me"),
             sync: SyncChannel(),
-            notices: NoticeCenter()
+            notices: notices ?? NoticeCenter()
         )
     }
 
@@ -301,6 +346,26 @@ struct LorebookModelTests {
         {"type":"entity","op":"delete","entity":"lorebook-entry","id":"b","storyId":"story","version":"2026-09-10T00:00:00.000Z","origin":"other"}
         """))
         #expect(model.entries.map(\.id) == ["a"])
+    }
+
+    @Test func aHiddenAutoCardCanReturnWithALaterVersion() {
+        let notices = NoticeCenter()
+        let model = makeModel(notices: notices)
+        var card = entry("a", name: "Eve")
+        card.origin = .auto
+        model.applySnapshot([card], issuedAt: 0)
+        model.selectedId = "a"
+
+        model.applySnapshot([], issuedAt: model.ledger.ingestSeq)
+        #expect(model.selectedId == nil)
+        #expect(model.displayed("a") == nil)
+        #expect(notices.current?.message == "“Eve” is no longer in the lorebook.")
+
+        model.applySnapshot([card], issuedAt: model.ledger.ingestSeq)
+        #expect(model.displayed("a") == nil)
+        card.updatedAt = "2026-09-02T00:00:00.000Z"
+        model.applySnapshot([card], issuedAt: model.ledger.ingestSeq)
+        #expect(model.displayed("a") == card)
     }
 
     @Test func openDraftsOverlayTheListAndSurviveRemoteEdits() throws {

@@ -14,6 +14,7 @@ final class InspectorModel {
     let settings: StoryModelSettings
     let atmosphere: AtmosphereControls
     let livingWorld: LivingWorldControls
+    let cards: CardsControls
     let nextContext: NextContextLoader
 
     init(workspace: StoryWorkspace, story: Story) {
@@ -26,6 +27,7 @@ final class InspectorModel {
         settings = StoryModelSettings(workspace: workspace, story: story)
         atmosphere = AtmosphereControls(workspace: workspace, story: story)
         livingWorld = LivingWorldControls(workspace: workspace, story: story)
+        cards = CardsControls(workspace: workspace, story: story)
         nextContext = NextContextLoader(storyId: workspace.storyId, api: workspace.api)
     }
 
@@ -50,7 +52,9 @@ final class InspectorModel {
     }
 
     /// True while the writer is typing in one of the prose fields.
-    var isTyping: Bool { memory.isFocused || authorsNote.isFocused || livingWorld.pacing.isFocused }
+    var isTyping: Bool {
+        memory.isFocused || authorsNote.isFocused || livingWorld.pacing.isFocused || cards.instructions.isFocused
+    }
 
     /// Offers the story as the server now holds it to every control.
     func apply() {
@@ -62,6 +66,7 @@ final class InspectorModel {
         settings.apply()
         atmosphere.apply()
         livingWorld.apply()
+        cards.apply()
     }
 
     /// Sends every waiting edit, for leaving the screen or the app.
@@ -71,6 +76,7 @@ final class InspectorModel {
         await settings.flush()
         await atmosphere.flush()
         await livingWorld.pacing.flush()
+        await cards.flush()
         await workspace.world.flush()
     }
 

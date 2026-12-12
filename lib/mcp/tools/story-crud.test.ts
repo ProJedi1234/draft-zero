@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { installKeylessCatalog } from "@/lib/mcp/tools/test-catalog"
 import { installQueryMocks, stubQueries } from "@/lib/mcp/tools/test-queries"
 import { captureBus, installFakeDb } from "@/lib/services/test-support"
-import type { StoryFeatures } from "@/lib/services/world.schema"
 
 /* -------------------------------------------------------------------------- */
 /* Mocks — declared before importing the module under test                   */
@@ -40,10 +39,6 @@ const getStoryTitleMock = mock(
   async (_id: string) => "Doomed Story" as string | null
 )
 const countLivePassagesMock = mock(async (_id: string) => 0)
-const getStoryFeaturesMock = mock(
-  async (_id: string) => ({}) as StoryFeatures | null
-)
-
 installQueryMocks()
 installKeylessCatalog()
 const db = installFakeDb()
@@ -117,7 +112,6 @@ beforeEach(async () => {
   stubQueries({
     getStoryTitle: getStoryTitleMock,
     countLivePassages: countLivePassagesMock,
-    getStoryFeatures: getStoryFeaturesMock,
     getAppSettings: async () => ({ defaultProfileId: null }),
     listStoryRecords: listStoryRecordsMock,
   })
@@ -128,7 +122,6 @@ beforeEach(async () => {
   countLivePassagesMock.mockClear()
   getStoryTitleMock.mockImplementation(async () => "Doomed Story")
   countLivePassagesMock.mockImplementation(async () => 0)
-  getStoryFeaturesMock.mockImplementation(async () => ({}))
 })
 
 afterEach(() => bus.stop())
@@ -247,12 +240,15 @@ describe("duplicate_story", () => {
     db.next([])
     db.next([])
     db.next([])
+    db.next([])
+    db.next([])
+    db.next([])
     db.next([{ ...STORY_ROW, title: "Doomed Story (copy)" }])
   }
 
   /** The id the service minted for the copy. */
   function copyId() {
-    return (db.argsOf(4, "values")?.[0] as { id: string }).id
+    return (db.argsOf(7, "values")?.[0] as { id: string }).id
   }
 
   test("duplication preserves living-world settings and character opt-in", async () => {
@@ -263,11 +259,14 @@ describe("duplicate_story", () => {
     db.next([])
     db.next([{ id: "npc", storyId: "story-1", name: "Vell", npc: true }])
     db.next([])
+    db.next([])
+    db.next([])
+    db.next([])
     db.next([{ ...STORY_ROW, featuresJson, id: "copy" }])
     db.next([])
     await duplicateHandler()({ storyId: "story-1" }, makeCtx())
-    expect(db.argsOf(4, "values")?.[0]).toMatchObject({ featuresJson })
-    expect(db.argsOf(5, "values")?.[0]).toMatchObject([{ npc: true }])
+    expect(db.argsOf(7, "values")?.[0]).toMatchObject({ featuresJson })
+    expect(db.argsOf(8, "values")?.[0]).toMatchObject([{ npc: true }])
   })
 
   test("copies under the service's default title", async () => {
@@ -280,7 +279,7 @@ describe("duplicate_story", () => {
       structuredContent: { id: string; title: string; sourceId: string }
     }
 
-    expect(roots()).toEqual(["select", "select", "select", "select", "insert"])
+    expect(roots()).toEqual([...Array(7).fill("select"), "insert"])
     expect(result.isError).toBeUndefined()
     expect(copyId()).not.toBe("story-1")
     expect(result.structuredContent).toEqual({
@@ -296,6 +295,9 @@ describe("duplicate_story", () => {
     db.next([])
     db.next([])
     db.next([])
+    db.next([])
+    db.next([])
+    db.next([])
     db.next([{ ...STORY_ROW, title: "Road Not Taken" }])
     const result = (await duplicateHandler()(
       { storyId: "story-1", title: "Road Not Taken" },
@@ -304,8 +306,8 @@ describe("duplicate_story", () => {
 
     // One insert, no follow-up rename: a rename that failed after the copy
     // was published would read as an error, and a retry would copy again.
-    expect(roots()).toEqual(["select", "select", "select", "select", "insert"])
-    expect(db.argsOf(4, "values")?.[0]).toMatchObject({
+    expect(roots()).toEqual([...Array(7).fill("select"), "insert"])
+    expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       title: "Road Not Taken",
     })
     expect(result.structuredContent.title).toBe("Road Not Taken")
@@ -346,32 +348,39 @@ describe("update_story", () => {
     const { server, handlers } = makeFakeServer()
     registerUpdateStory(server as never, undefined as never)
     const features = { world: { enabled: true, pacing: "Take it slow." } }
+    db.next([STORY_ROW])
     db.next([{ ...STORY_ROW, featuresJson: JSON.stringify(features) }])
     const result = (await handlers.get("update_story")!(
       { storyId: "story-1", features },
       makeCtx()
     )) as { structuredContent: { changed: string[] } }
-    expect(updateSet(0)).toEqual({ featuresJson: JSON.stringify(features) })
+    expect(updateSet(1)).toEqual({ featuresJson: JSON.stringify(features) })
     expect(result.structuredContent.changed).toEqual(["features"])
   })
 
   test("keeps stored feature fields the call leaves out", async () => {
-    getStoryFeaturesMock.mockImplementation(async () => ({
-      world: { enabled: true, pacing: "Take it slow." },
-    }))
+    const cards = { enabled: true, instructions: "Named places only." }
+    db.next([
+      {
+        featuresJson: JSON.stringify({
+          world: { enabled: true, pacing: "Take it slow." },
+          cards,
+        }),
+      },
+    ])
     const { server, handlers } = makeFakeServer()
     registerUpdateStory(server as never, undefined as never)
-    const merged = { world: { enabled: false, pacing: "Take it slow." } }
+    const merged = { world: { enabled: false, pacing: "Take it slow." }, cards }
     db.next([{ ...STORY_ROW, featuresJson: JSON.stringify(merged) }])
     await handlers.get("update_story")!(
       { storyId: "story-1", features: { world: { enabled: false } } },
       makeCtx()
     )
-    expect(updateSet(0)).toEqual({ featuresJson: JSON.stringify(merged) })
+    expect(updateSet(1)).toEqual({ featuresJson: JSON.stringify(merged) })
   })
 
   test("refuses features for a missing story before writing", async () => {
-    getStoryFeaturesMock.mockImplementation(async () => null)
+    db.next([])
     const { server, handlers } = makeFakeServer()
     registerUpdateStory(server as never, undefined as never)
     const result = (await handlers.get("update_story")!(
@@ -379,7 +388,7 @@ describe("update_story", () => {
       makeCtx()
     )) as { isError?: boolean }
     expect(result.isError).toBe(true)
-    expect(db.statements).toEqual([])
+    expect(db.statements.map((s) => s.root)).toEqual(["select"])
   })
 
   test("reports only the fields actually passed as changed", async () => {

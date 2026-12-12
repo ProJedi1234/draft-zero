@@ -4,6 +4,20 @@ import Testing
 
 /// Every payload the app reads, decoded from a verbatim server response.
 struct DecodingTests {
+    @Test func automaticCardsFromServer() throws {
+        let settings = try FixtureLoader.decode(SettingsPayload.self, from: "auto-cards-settings.json")
+        let workspace = try FixtureLoader.decode(WorkspacePayload.self, from: "auto-cards-workspace.json")
+        let partition = try FixtureLoader.decode(LorebookPartition.self, from: "auto-cards-lore.json")
+        #expect(settings.settings.cards?.passagesBetweenUpdates == 1)
+        #expect(workspace.cardsDefaultInstructions == settings.settings.cards?.defaultInstructions)
+        #expect(workspace.story.features?.cards?.enabled == true)
+        #expect(workspace.lorebookEntries == partition.rows.map(\.row))
+        let keeper = try #require(workspace.lorebookEntries.first { $0.name == "Mara Vale" })
+        #expect(keeper.origin == .auto && keeper.autoUpdate && keeper.wholeWord)
+        #expect(keeper.anchorPosition == 1)
+        #expect(keeper.content.contains("cartographer"))
+    }
+
     @Test func workspacePayload() throws {
         let payload = try FixtureLoader.decode(WorkspacePayload.self, from: "workspace.json")
         #expect(!payload.story.entries.isEmpty)
@@ -36,6 +50,7 @@ struct DecodingTests {
         #expect(payload.decisionModels == nil)
         #expect(payload.localModels == nil)
         #expect(payload.settings.atmosphere.decisionModelId == nil)
+        #expect(payload.settings.cards == nil)
         #expect(payload.models.allSatisfy { $0.local == nil })
     }
 
@@ -109,5 +124,52 @@ struct DecodingTests {
         let body = Data(#"{"id":"a","storyId":"s","name":"N","category":"spell","keys":[],"content":"","enabled":true,"alwaysActive":false,"priority":50,"createdAt":"x","updatedAt":"x"}"#.utf8)
         let entry = try JSONDecoder().decode(LorebookEntry.self, from: body)
         #expect(entry.category == .concept)
+        #expect(entry.origin == .writer)
+        #expect(!entry.autoUpdate && !entry.wholeWord)
+        #expect(entry.anchorEntryId == nil && entry.anchorPosition == nil)
+    }
+
+    @Test func autoCardSyncCarriesOriginSwitchesAndAnchor() throws {
+        let body = Data("""
+        {"type":"entity","op":"upsert","entity":"lorebook-entry","id":"a","storyId":"s","version":"v2","origin":null,
+         "data":{"id":"a","storyId":"s","name":"Eve","category":"character","keys":["Eve"],"content":"A writer.",
+                 "enabled":true,"alwaysActive":false,"priority":40,"createdAt":"v1","updatedAt":"v2",
+                 "origin":"auto","autoUpdate":true,"wholeWord":true,"anchorEntryId":"e","anchorPosition":0}}
+        """.utf8)
+        let event = try JSONDecoder().decode(SyncWireEvent.self, from: body)
+        guard case .entity(let entity) = event, case .lorebookEntry(let card) = entity.payload else {
+            Issue.record("Expected a lorebook upsert.")
+            return
+        }
+        #expect(card.origin == .auto)
+        #expect(card.autoUpdate && card.wholeWord)
+        #expect(card.anchorEntryId == "e" && card.anchorPosition == 0)
+        #expect(LorebookOriginBadge.title(for: card) == "Auto · from passage 0")
+    }
+
+    @Test func cardsStoppedAndCoveredChangeDecode() throws {
+        let stopped = Data(#"{"type":"cards-stopped","storyId":"s"}"#.utf8)
+        let event = try JSONDecoder().decode(SyncWireEvent.self, from: stopped)
+        guard case .cardsStopped(let storyId) = event else {
+            Issue.record("Expected a cards-stopped notice.")
+            return
+        }
+        #expect(storyId == "s")
+
+        let change = Data(#"{"type":"change","storyId":"s","covered":true,"entities":["lorebook-entry"]}"#.utf8)
+        let coveredEvent = try JSONDecoder().decode(SyncWireEvent.self, from: change)
+        guard case .change(let changed, let covered, let entities) = coveredEvent else {
+            Issue.record("Expected a covered change.")
+            return
+        }
+        #expect(changed == "s" && covered && entities == ["lorebook-entry"])
+    }
+
+    @Test func cardsAndWorldDecodeTogether() throws {
+        let body = Data(#"{"world":{"enabled":true,"pacing":"Slow"},"cards":{"enabled":true,"instructions":"Follow Eve."}}"#.utf8)
+        let features = try JSONDecoder().decode(StoryFeatures.self, from: body)
+        #expect(features.world?.pacing == "Slow")
+        #expect(features.cards?.enabled == true)
+        #expect(features.cards?.instructions == "Follow Eve.")
     }
 }

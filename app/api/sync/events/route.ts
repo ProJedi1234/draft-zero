@@ -69,6 +69,8 @@ function toWire(event: BusEvent): SyncWireEvent {
         runId: event.runId,
         status: event.status,
       }
+    case "cards-stopped":
+      return { type: "cards-stopped", storyId: event.storyId }
     case "summary-stopped":
       return { type: "summary-stopped", storyId: event.storyId }
     case "draft":

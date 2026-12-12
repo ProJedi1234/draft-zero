@@ -175,6 +175,7 @@ describe("story_map", () => {
         id: "lore-1",
         name: "Vell",
         keys: ["vell", "the wanderer"],
+        origin: "writer",
         npc: false,
         enabled: true,
         alwaysActive: false,

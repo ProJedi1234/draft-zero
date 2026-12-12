@@ -202,7 +202,7 @@ final class LorebookModel {
         let before = ledger
         let swept = ledger.applySnapshot(rows, issuedAt: issuedAt)
         loadState = .loaded
-        rowsChanged(from: before, removed: swept, remotely: true)
+        rowsChanged(from: before, removed: swept, remotely: true, mayBeHidden: true)
         applyLaunchSelection()
     }
 
@@ -220,7 +220,8 @@ final class LorebookModel {
 
     func handle(_ event: SyncWireEvent) {
         switch event {
-        case .change(let changed) where changed == storyId:
+        case .change(let changed, let covered, let entities)
+            where changed == storyId && !covered && (entities?.contains("lorebook-entry") ?? true):
             scheduleRefresh()
         case .entity(let entity) where entity.entity == "lorebook-entry":
             handleEntity(entity)
@@ -251,14 +252,17 @@ final class LorebookModel {
 
     /// Pushes moved rows into open drafts, re-orders on a changed set, and moves
     /// the selection off anything that disappeared.
-    private func rowsChanged(from before: LorebookLedger, removed: Set<String>, remotely: Bool) {
+    private func rowsChanged(
+        from before: LorebookLedger, removed: Set<String>, remotely: Bool, mayBeHidden: Bool = false
+    ) {
         for (id, editor) in editors {
             if let row = ledger.entry(id) { editor.adopt(row) }
         }
         let previousRows = displayOrder(in: before)
         order = LorebookListing.stableOrder(previous: order, entries: ledger.entries)
         for id in removed {
-            entryDisappeared(id, previousRows: previousRows, remotely: remotely)
+            let hiddenAutoCard = mayBeHidden && before.entry(id)?.origin == .auto
+            entryDisappeared(id, previousRows: previousRows, remotely: remotely, hiddenAutoCard: hiddenAutoCard)
         }
     }
 
@@ -273,7 +277,7 @@ final class LorebookModel {
             .flatMap { $0.entries.map(\.id) }
     }
 
-    private func entryDisappeared(_ id: String, previousRows: [String], remotely: Bool) {
+    private func entryDisappeared(_ id: String, previousRows: [String], remotely: Bool, hiddenAutoCard: Bool) {
         let name = editors[id]?.displayed.name
         editors[id]?.cancel()
         editors[id] = nil
@@ -284,7 +288,7 @@ final class LorebookModel {
             selectedId = nil
         }
         if remotely, let name {
-            notices.info("“\(name)” was deleted on another device.")
+            notices.info(hiddenAutoCard ? "“\(name)” is no longer in the lorebook." : "“\(name)” was deleted on another device.")
         }
     }
 
@@ -335,7 +339,7 @@ final class LorebookModel {
     private func vanished(_ id: String) {
         let before = ledger
         ledger.delete(id, version: before.entry(id)?.updatedAt ?? "")
-        rowsChanged(from: before, removed: [id], remotely: true)
+        rowsChanged(from: before, removed: [id], remotely: true, mayBeHidden: true)
     }
 
     // MARK: - Writes
@@ -372,7 +376,8 @@ final class LorebookModel {
             do {
                 try await api.deleteLorebookEntry(id)
             } catch let error as APIError where error.isNotFound {
-                return
+                ledger.cancelDelete(id, restoring: nil)
+                scheduleRefresh()
             } catch {
                 let failed = ledger
                 ledger.cancelDelete(id, restoring: removed)

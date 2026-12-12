@@ -66,6 +66,11 @@ export function startLorebookCreate(
     keys: input.keys ?? [],
     content: input.content ?? "",
     npc: input.npc ?? false,
+    origin: "writer",
+    anchorEntryId: null,
+    anchorPosition: null,
+    autoUpdate: input.autoUpdate ?? false,
+    wholeWord: input.wholeWord ?? false,
     enabled: input.enabled ?? true,
     alwaysActive: input.alwaysActive ?? false,
     priority: input.priority ?? 50,
@@ -116,6 +121,8 @@ export async function updateLorebookEntryOptimistic(
   if (patch.keys !== undefined) fields.keys = patch.keys
   if (patch.content !== undefined) fields.content = patch.content
   if (patch.enabled !== undefined) fields.enabled = patch.enabled
+  if (patch.autoUpdate !== undefined) fields.autoUpdate = patch.autoUpdate
+  if (patch.wholeWord !== undefined) fields.wholeWord = patch.wholeWord
   if (patch.npc !== undefined) fields.npc = patch.npc
   if (patch.alwaysActive !== undefined) fields.alwaysActive = patch.alwaysActive
   if (patch.priority !== undefined) fields.priority = patch.priority

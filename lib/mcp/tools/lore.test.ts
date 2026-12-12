@@ -162,12 +162,22 @@ describe("lore_get", () => {
 })
 
 describe("lore_write", () => {
+  function lockStory() {
+    db.next([{ id: "s1", updatedAt: EXISTING.updatedAt }])
+  }
+  function loadExisting() {
+    lockStory()
+    db.next([{ storyVersion: EXISTING.updatedAt, card: rowOf(EXISTING) }])
+  }
+
   test("create and update carry the NPC flag", async () => {
+    lockStory()
     db.next([{ ...rowOf(EXISTING), npc: true }])
     const created = await handler()({ storyId: "s1", name: "Vell", npc: true })
     expect(created.structuredContent?.changed).toContain("npc")
-    expect(db.argsOf(0, "values")?.[0]).toMatchObject({ npc: true })
+    expect(db.argsOf(1, "values")?.[0]).toMatchObject({ npc: true })
     getLorebookEntryMock.mockImplementation(async () => EXISTING)
+    loadExisting()
     db.next([{ ...rowOf(EXISTING), npc: true }])
     const updated = await handler()({
       storyId: "s1",
@@ -175,7 +185,7 @@ describe("lore_write", () => {
       npc: true,
     })
     expect(updated.structuredContent?.changed).toEqual(["npc"])
-    expect(db.argsOf(1, "set")?.[0]).toMatchObject({ npc: true })
+    expect(db.argsOf(5, "set")?.[0]).toMatchObject({ npc: true })
   })
 
   function handler() {
@@ -186,7 +196,30 @@ describe("lore_write", () => {
     return h
   }
 
+  test("opts a writer card in without changing its content", async () => {
+    getLorebookEntryMock.mockImplementation(async () => EXISTING)
+    loadExisting()
+    db.next([{ ...rowOf(EXISTING), autoUpdate: true, wholeWord: true }])
+    const result = await handler()({
+      storyId: "s1",
+      id: EXISTING.id,
+      autoUpdate: true,
+      wholeWord: true,
+    })
+    expect(result.structuredContent).toMatchObject({
+      changed: ["autoUpdate", "wholeWord"],
+      autoUpdate: true,
+      wholeWord: true,
+    })
+    expect(db.argsOf(2, "set")?.[0]).toEqual({
+      autoUpdate: true,
+      wholeWord: true,
+      updatedAt: expect.any(String),
+    })
+  })
+
   test("creates a new entry when id is omitted", async () => {
+    lockStory()
     db.next([rowOf({ ...EXISTING, id: "lore-new" })])
     const result = await handler()({
       storyId: "s1",
@@ -196,8 +229,12 @@ describe("lore_write", () => {
       content: "A wanderer.",
     })
     expect(result.isError).toBeUndefined()
-    expect(db.statements.map((statement) => statement.root)).toEqual(["insert"])
-    expect(db.argsOf(0, "values")?.[0]).toMatchObject({ storyId: "s1" })
+    expect(db.statements.map((statement) => statement.root)).toEqual([
+      "select",
+      "insert",
+      "delete",
+    ])
+    expect(db.argsOf(1, "values")?.[0]).toMatchObject({ storyId: "s1" })
     expect(result.structuredContent).toMatchObject({
       id: "lore-new",
       name: "Vell",
@@ -208,6 +245,7 @@ describe("lore_write", () => {
   test("create reports the fields the caller set, not every field", async () => {
     // Everything "changed" on a create by definition, so echoing the defaulted
     // fields back says nothing about what the model actually chose.
+    lockStory()
     db.next([rowOf({ ...EXISTING, id: "lore-new" })])
     const result = await handler()({
       storyId: "s1",
@@ -293,6 +331,7 @@ describe("lore_write", () => {
 
   test("updates only the fields that were actually passed and differ", async () => {
     getLorebookEntryMock.mockImplementation(async () => EXISTING)
+    loadExisting()
     db.next([rowOf(EXISTING)])
     const result = await handler()({
       storyId: "s1",
@@ -301,8 +340,12 @@ describe("lore_write", () => {
       priority: 50, // unchanged — must not appear in `changed`
     })
     expect(result.isError).toBeUndefined()
-    expect(db.statements.map((statement) => statement.root)).toEqual(["update"])
-    expect(db.argsOf(0, "set")?.[0]).toEqual({
+    expect(db.statements.map((statement) => statement.root)).toEqual([
+      "select",
+      "select",
+      "update",
+    ])
+    expect(db.argsOf(2, "set")?.[0]).toEqual({
       content: "A wandering swordswoman with a grudge.",
       updatedAt: expect.any(String),
     })

@@ -39,6 +39,7 @@ final class StoryWorkspace {
     private(set) var profiles: [ModelProfile] = []
     private(set) var defaultProfileId: String?
     private(set) var requireZdr = false
+    private(set) var cardsDefaultInstructions: String?
 
     /// Pages of passages older than the payload's tail window, oldest first.
     private(set) var olderEntries: [StoryEntry] = []
@@ -216,6 +217,7 @@ final class StoryWorkspace {
         profiles = payload.profiles
         defaultProfileId = payload.defaultProfileId
         requireZdr = payload.requireZdr
+        cardsDefaultInstructions = payload.cardsDefaultInstructions
         loadState = .loaded
         lastUpdatedAt = payload.story.updatedAt
 
@@ -375,7 +377,7 @@ final class StoryWorkspace {
 
     private func handle(_ event: SyncWireEvent) {
         switch event {
-        case .change(let changed):
+        case .change(let changed, _, _):
             if changed == nil || changed == storyId { scheduleRefresh() }
         case .entity(let entity):
             if entity.storyId == storyId || entity.entity == "model-profile" || entity.entity == "app-settings" {
@@ -393,6 +395,8 @@ final class StoryWorkspace {
             showAtmosphere(status)
         case .summaryStopped(let story) where story == storyId:
             notices.error("Summarizing stopped after repeated failures. Older passages will fall out of context unsummarized.")
+        case .cardsStopped(let story) where story == storyId:
+            notices.error("Auto-cards stopped after three failed attempts. Check your model in Settings to resume updates.")
         default:
             break
         }
