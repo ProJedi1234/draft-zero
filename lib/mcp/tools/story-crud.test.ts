@@ -615,6 +615,41 @@ describe("update_story generation", () => {
     expect(bus.events).toEqual([])
   })
 
+  test("configures the agent without writing narrator model or profile columns", async () => {
+    const engine = { enabled: true, agentModelId: "~moonshotai/kimi-latest" }
+    const featuresJson = JSON.stringify({ engine })
+    db.next([STORY_ROW])
+    db.next([{ ...STORY_ROW, featuresJson }])
+
+    const result = await handler()(
+      { storyId: STORY, features: { engine } },
+      makeCtx()
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(roots()).toEqual(["select", "update"])
+    expect(updateSet(1)).toEqual({ featuresJson })
+    expect(result.structuredContent.changed).toEqual(["features"])
+  })
+
+  test("an unknown agent model is refused before writing metadata", async () => {
+    const result = await handler()(
+      {
+        storyId: STORY,
+        title: "Renamed",
+        features: {
+          engine: { enabled: true, agentModelId: "moonshotai/kimi-k3" },
+        },
+      },
+      makeCtx()
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toContain("~moonshotai/kimi-latest")
+    expect(db.statements).toEqual([])
+    expect(bus.events).toEqual([])
+  })
+
   test("an unknown profile points at the list", async () => {
     const result = await handler()(
       { storyId: STORY, profile: "Gothic" },

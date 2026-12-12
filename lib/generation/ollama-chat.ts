@@ -7,7 +7,7 @@
 // the native one takes num_ctx per request (see resolveOllamaContextWindow).
 import "server-only"
 
-import type { ThinkingLevel } from "@/lib/types"
+import type { OpenRouterModel, ThinkingLevel } from "@/lib/types"
 
 import {
   hostLabel,
@@ -68,11 +68,10 @@ function requireBaseUrl(): string {
  * Ollama's `think` for a thinking level, or undefined to leave it off. Sending
  * it to a model without the capability is a 400, so the catalog decides.
  */
-async function thinkParam(
-  modelId: string,
+export function ollamaThinkParam(
+  model: OpenRouterModel | undefined,
   thinking: ThinkingLevel
-): Promise<boolean | "low" | "medium" | "high" | undefined> {
-  const model = (await listOllamaChatModels()).find((m) => m.id === modelId)
+): boolean | "low" | "medium" | "high" | undefined {
   if (!model?.reasoning) return undefined
   if (thinking === "off") return false
   // A model with a single level takes a plain on/off.
@@ -86,7 +85,10 @@ async function thinkParam(
 async function postChat(opts: ChatOptions, stream: boolean): Promise<Response> {
   const baseUrl = requireBaseUrl()
   const host = hostLabel(baseUrl)
-  const think = await thinkParam(opts.modelId, opts.thinking)
+  const model = (await listOllamaChatModels()).find(
+    (m) => m.id === opts.modelId
+  )
+  const think = ollamaThinkParam(model, opts.thinking)
   let res: Response
   try {
     res = await fetch(`${baseUrl}/api/chat`, {
@@ -158,7 +160,9 @@ async function failure(
 }
 
 /** Local calls are free; a zero here is a fact rather than a missing price. */
-function toUsage(chunk: ChatChunk): GenerationUsage {
+export function ollamaChatUsage(
+  chunk: Pick<ChatChunk, "prompt_eval_count" | "eval_count">
+): GenerationUsage {
   return {
     promptTokens: chunk.prompt_eval_count ?? 0,
     completionTokens: chunk.eval_count ?? 0,
@@ -197,10 +201,11 @@ async function* ndjson(body: ReadableStream<Uint8Array>) {
  * No meta event: a local call has no generation id to reconcile against.
  */
 export async function* streamOllamaCompletion(
-  opts: ChatOptions & { signal: AbortSignal }
+  opts: ChatOptions & { signal: AbortSignal; requireCompletion?: boolean }
 ): AsyncGenerator<GenerationEvent> {
   const res = await postChat(opts, true)
   if (!res.body) throw new LocalModelError("The local model sent nothing.", 502)
+  let complete = false
   for await (const chunk of ndjson(res.body)) {
     if (opts.signal.aborted) return
     if (chunk.error) throw new LocalModelError(chunk.error, 500)
@@ -208,7 +213,16 @@ export async function* streamOllamaCompletion(
     if (thinking) yield { type: "reasoning", chars: thinking.length }
     const text = chunk.message?.content
     if (text) yield { type: "text", value: text }
-    if (chunk.done) yield { type: "usage", usage: toUsage(chunk) }
+    if (chunk.done) {
+      complete = chunk.done_reason === undefined || chunk.done_reason === "stop"
+      yield { type: "usage", usage: ollamaChatUsage(chunk) }
+    }
+  }
+  if (opts.requireCompletion && !opts.signal.aborted && !complete) {
+    throw new LocalModelError(
+      "The narrator stream ended before completing the passage.",
+      502
+    )
   }
 }
 
@@ -226,6 +240,6 @@ export async function completeOllamaOnce(opts: ChatOptions): Promise<{
     text: chunk.message?.content ?? "",
     truncated: chunk.done_reason === "length",
     generationId: null,
-    usage: toUsage(chunk),
+    usage: ollamaChatUsage(chunk),
   }
 }

@@ -7,6 +7,7 @@ import "server-only"
 import { OpenRouterCore } from "@openrouter/sdk/core.js"
 import { chatSend } from "@openrouter/sdk/funcs/chatSend.js"
 import { EventStream } from "@openrouter/sdk/lib/event-streams.js"
+import type { ChatUsage } from "@openrouter/sdk/models"
 import { OpenRouterError } from "@openrouter/sdk/models/errors"
 
 import {
@@ -135,6 +136,21 @@ export function providerParam(
   }
 }
 
+export function openRouterUsage(usage: ChatUsage): GenerationUsage {
+  return {
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    reasoningTokens: usage.completionTokensDetails?.reasoningTokens ?? 0,
+    costUsd: usage.cost ?? null,
+    cachedPromptTokens: usage.promptTokensDetails?.cachedTokens ?? null,
+    upstreamPromptCostUsd:
+      usage.costDetails?.upstreamInferencePromptCost ?? null,
+    upstreamCompletionCostUsd:
+      usage.costDetails?.upstreamInferenceCompletionsCost ?? null,
+    isByok: usage.isByok ?? null,
+  }
+}
+
 /**
  * The user turn as content parts, with cache breakpoints on the stable ones.
  *
@@ -250,20 +266,7 @@ export async function completeOnce(opts: {
     text,
     truncated: choice?.finishReason === "length",
     generationId: result.id ?? null,
-    usage: usage
-      ? {
-          promptTokens: usage.promptTokens,
-          completionTokens: usage.completionTokens,
-          reasoningTokens: usage.completionTokensDetails?.reasoningTokens ?? 0,
-          costUsd: usage.cost ?? null,
-          cachedPromptTokens: usage.promptTokensDetails?.cachedTokens ?? null,
-          upstreamPromptCostUsd:
-            usage.costDetails?.upstreamInferencePromptCost ?? null,
-          upstreamCompletionCostUsd:
-            usage.costDetails?.upstreamInferenceCompletionsCost ?? null,
-          isByok: usage.isByok ?? null,
-        }
-      : null,
+    usage: usage ? openRouterUsage(usage) : null,
   }
 }
 
@@ -279,6 +282,7 @@ export async function completeOnce(opts: {
 export async function* streamCompletion(opts: {
   context: ComposedContext
   settings: GenerationSettings
+  requireCompletion?: boolean
   key: string
   signal: AbortSignal
   /**
@@ -306,6 +310,7 @@ export async function* streamCompletion(opts: {
       frequencyPenalty: settings.frequencyPenalty,
       presencePenalty: settings.presencePenalty,
       seed: context.seed,
+      requireCompletion: opts.requireCompletion,
       signal,
     })
     return
@@ -376,6 +381,7 @@ export async function* streamCompletion(opts: {
   // capture it exactly never on the path that needs it most.
   let generationId: string | null = null
 
+  let finish: string | null = null
   for await (const chunk of res.value) {
     if (signal.aborted) return
     if (chunk.error) {
@@ -393,6 +399,7 @@ export async function* streamCompletion(opts: {
     // ever receives prose. What travels is their LENGTH, which is enough for the
     // canvas to show that the model is thinking rather than stalled, and not
     // enough to reconstruct a word of what it thought.
+    finish = chunk.choices[0]?.finishReason ?? finish
     const reasoning = chunk.choices[0]?.delta.reasoning
     if (typeof reasoning === "string" && reasoning !== "") {
       yield { type: "reasoning", chars: reasoning.length }
@@ -413,23 +420,10 @@ export async function* streamCompletion(opts: {
     // stays null when absent — an unpriced call is a fact worth recording, and a
     // zero would sum silently into a total the writer checks against a balance.
     if (chunk.usage) {
-      yield {
-        type: "usage",
-        usage: {
-          promptTokens: chunk.usage.promptTokens,
-          completionTokens: chunk.usage.completionTokens,
-          reasoningTokens:
-            chunk.usage.completionTokensDetails?.reasoningTokens ?? 0,
-          costUsd: chunk.usage.cost ?? null,
-          cachedPromptTokens:
-            chunk.usage.promptTokensDetails?.cachedTokens ?? null,
-          upstreamPromptCostUsd:
-            chunk.usage.costDetails?.upstreamInferencePromptCost ?? null,
-          upstreamCompletionCostUsd:
-            chunk.usage.costDetails?.upstreamInferenceCompletionsCost ?? null,
-          isByok: chunk.usage.isByok ?? null,
-        },
-      }
+      yield { type: "usage", usage: openRouterUsage(chunk.usage) }
     }
+  }
+  if (opts.requireCompletion && !signal.aborted && finish !== "stop") {
+    throw new Error("The narrator stream ended before completing the passage.")
   }
 }

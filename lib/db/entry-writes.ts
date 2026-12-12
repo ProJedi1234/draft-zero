@@ -172,6 +172,7 @@ export async function appendEntryCore(
   text: string,
   source: EntrySource,
   opts: {
+    entryId?: string
     action?: { kind: ActionKind; inputText: string } | null
     turnId?: string | null
     generation?: EntryGeneration | null
@@ -188,7 +189,7 @@ export async function appendEntryCore(
     return { ok: false, error: "Story not found." }
 
   const now = new Date().toISOString()
-  const id = crypto.randomUUID()
+  const id = opts.entryId ?? crypto.randomUUID()
   const generation = opts.generation ?? null
 
   const row: StoryEntryRow = {
@@ -258,7 +259,8 @@ async function appendRetryTakeCore(
   text: string,
   variantGroupId: string,
   generation: EntryGeneration | null,
-  callId: string | null
+  callId: string | null,
+  entryId?: string
 ): Promise<ActionResult<{ entry: StoryEntry }>> {
   const trimmed = text.trim()
   if (trimmed === "")
@@ -266,7 +268,7 @@ async function appendRetryTakeCore(
 
   const db = await getDb()
   const now = new Date().toISOString()
-  const id = crypto.randomUUID()
+  const id = entryId ?? crypto.randomUUID()
 
   return db.transaction(
     async (tx): Promise<ActionResult<{ entry: StoryEntry }>> => {
@@ -375,6 +377,7 @@ export async function persistGeneratedEntry(
   storyId: string,
   text: string,
   opts: {
+    entryId?: string
     turnId?: string | null
     variantGroupId?: string
     generation?: EntryGeneration | null
@@ -390,6 +393,7 @@ export async function persistGeneratedEntry(
   if (opts.variantGroupId === undefined) {
     return appendEntryCore(storyId, text, "generated", {
       turnId: opts.turnId,
+      entryId: opts.entryId,
       generation: opts.generation,
       callId: opts.callId,
     })
@@ -399,6 +403,7 @@ export async function persistGeneratedEntry(
     text,
     opts.variantGroupId,
     opts.generation ?? null,
-    opts.callId ?? null
+    opts.callId ?? null,
+    opts.entryId
   )
 }

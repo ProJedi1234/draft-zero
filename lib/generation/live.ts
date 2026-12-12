@@ -22,6 +22,12 @@ import { stories } from "@/lib/db/schema"
 import { scheduleAtmosphere } from "@/lib/generation/atmosphere"
 import { recordCallStarted, settleCall } from "@/lib/generation/calls"
 import { resolveKeyForModel } from "@/lib/generation/key"
+import { createAgentRound } from "@/lib/generation/engine/provider"
+import { runEngineTurn } from "@/lib/generation/engine/turn"
+import {
+  engineMessages,
+  narrationContext,
+} from "@/lib/generation/engine/context"
 import { MockGenerationProvider } from "@/lib/generation/mock-provider"
 import {
   mapOpenRouterError,
@@ -290,6 +296,7 @@ export interface LaunchOpts {
   turnId: string | null
   variantGroupId?: string
   context: ComposedContext
+  agent?: { settings: GenerationSettings; storyTitle: string }
   settings: GenerationSettings
   profileName: string | null
 }
@@ -337,7 +344,7 @@ export function launchRun(opts: LaunchOpts): { runId: string } | null {
   // The floating promise. runLoop routes every ending through finishRun, so a
   // rejection escaping here would be a bug — but an unhandled rejection takes
   // the whole process down, and the process is holding everyone's runs.
-  void runLoop(run, opts.context).catch((err) => {
+  void runLoop(run, opts).catch((err) => {
     console.error("[live] run loop escaped its finally", err)
   })
 
@@ -447,7 +454,61 @@ async function resolveStory(
   }
 }
 
-async function runLoop(run: LiveRun, context: ComposedContext): Promise<void> {
+async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
+  const { signal } = run.upstream
+  let status: SettledCallStatus = "ok"
+  let error: string | null = null
+  const write = async (direction?: string) => {
+    signal.throwIfAborted()
+    const result = await streamNarration(
+      run,
+      narrationContext(opts.context, direction),
+      Boolean(opts.agent)
+    )
+    status = result.status
+    error = result.errorMessage
+    signal.throwIfAborted()
+    if (status === "error") throw new Error("Narrator failed")
+    return run.text
+  }
+
+  try {
+    if (opts.agent) {
+      await runEngineTurn({
+        messages: engineMessages(opts.context),
+        signal,
+        round: createAgentRound({
+          storyId: run.storyId,
+          storyTitle: opts.agent.storyTitle,
+          runId: run.runId,
+          maxTokens: 1024,
+          requestKind: run.requestKind,
+          settings: opts.agent.settings,
+          subjectGroupId: run.variantGroupId ?? run.runId,
+        }),
+        write,
+      })
+    } else {
+      await write()
+    }
+  } catch {
+    status = signal.aborted ? "aborted" : "error"
+    error ??= "Generation failed. Try again."
+  } finally {
+    await finishRun(
+      run,
+      signal.aborted ? "aborted" : status,
+      error,
+      opts.agent ? run.runId : undefined
+    )
+  }
+}
+
+async function streamNarration(
+  run: LiveRun,
+  context: ComposedContext,
+  requireCompletion: boolean
+) {
   const key = resolveKeyForModel(run.settings.modelId)
 
   // Aborted is the default, not the exception. A Stop does not throw anywhere:
@@ -485,120 +546,118 @@ async function runLoop(run: LiveRun, context: ComposedContext): Promise<void> {
     fanOut(event)
   }
 
-  try {
-    if (key !== null) {
-      const gen = streamCompletion({
-        context,
-        settings: run.settings,
-        key,
-        signal: run.upstream.signal,
-        // One story, one upstream provider — see streamCompletion.
-        sessionId: run.storyId,
-      })
+  if (key !== null) {
+    const gen = streamCompletion({
+      requireCompletion,
+      context,
+      settings: run.settings,
+      key,
+      signal: run.upstream.signal,
+      // One story, one upstream provider — see streamCompletion.
+      sessionId: run.storyId,
+    })
 
-      // Pull the first event BEFORE opening the ledger row: auth/credit/rate
-      // errors throw before the first yield, and a request that never reached
-      // a provider was never billed.
-      let first: IteratorResult<GenerationEvent>
-      try {
-        first = await gen.next()
-      } catch (err) {
-        // A Stop can land in this window too — the fetch throws its abort
-        // before the first byte — and a deliberate Stop must not fan out as an
-        // error toast on every device. Same signal check as the mid-stream
-        // catch below.
-        if (run.upstream.signal.aborted) return
-        // A request this app made no data-policy demand of, refused on
-        // data-policy grounds, can only have been refused by the ACCOUNT — and
-        // whatever the cached answer about that account says, it just turned
-        // out to be wrong. Dropping it makes the next reader re-probe; the
-        // probe, not this failure, gets to say what replaced it.
-        if (!run.settings.zdr && isDataPolicyRefusal(err)) {
-          invalidateAccountZdrPolicy(zdrGroupForModel(run.settings.modelId))
-        }
+    // Pull the first event BEFORE opening the ledger row: auth/credit/rate
+    // errors throw before the first yield, and a request that never reached
+    // a provider was never billed.
+    let first: IteratorResult<GenerationEvent>
+    try {
+      first = await gen.next()
+    } catch (err) {
+      // A Stop can land in this window too — the fetch throws its abort
+      // before the first byte — and a deliberate Stop must not fan out as an
+      // error toast on every device. Same signal check as the mid-stream
+      // catch below.
+      if (run.upstream.signal.aborted) return { status, errorMessage }
+      // A request this app made no data-policy demand of, refused on
+      // data-policy grounds, can only have been refused by the ACCOUNT — and
+      // whatever the cached answer about that account says, it just turned
+      // out to be wrong. Dropping it makes the next reader re-probe; the
+      // probe, not this failure, gets to say what replaced it.
+      if (!run.settings.zdr && isDataPolicyRefusal(err)) {
+        invalidateAccountZdrPolicy(zdrGroupForModel(run.settings.modelId))
+      }
+      status = "error"
+      errorMessage = mapOpenRouterError(err).message
+      return { status, errorMessage }
+    }
+
+    const story = await resolveStory(run.storyId)
+    run.callId = crypto.randomUUID()
+    await recordCallStarted({
+      id: run.callId,
+      storyId: story?.id ?? null,
+      origStoryId: run.storyId,
+      storyTitle: story?.title ?? null,
+      requestKind: run.requestKind,
+      modelId: run.settings.modelId,
+      thinking: run.settings.thinking ?? null,
+      providerName: run.settings.providerTag ?? null,
+    })
+
+    try {
+      if (!first.done) forward(first.value)
+      for await (const event of gen) forward(event)
+      status = run.upstream.signal.aborted ? "aborted" : "ok"
+    } catch (err) {
+      if (run.upstream.signal.aborted) {
+        // The writer pressed Stop while a chunk was in flight. Tokens were
+        // billed; nothing failed.
+        status = "aborted"
+      } else {
+        // Mid-stream failure: the partial prose still persists below (same
+        // "keep what streamed" semantics as Stop) and the end frame carries
+        // the message worth a toast.
         status = "error"
         errorMessage = mapOpenRouterError(err).message
-        return
-      }
-
-      const story = await resolveStory(run.storyId)
-      run.callId = crypto.randomUUID()
-      await recordCallStarted({
-        id: run.callId,
-        storyId: story?.id ?? null,
-        origStoryId: run.storyId,
-        storyTitle: story?.title ?? null,
-        requestKind: run.requestKind,
-        modelId: run.settings.modelId,
-        thinking: run.settings.thinking ?? null,
-        providerName: run.settings.providerTag ?? null,
-      })
-
-      try {
-        if (!first.done) forward(first.value)
-        for await (const event of gen) forward(event)
-        status = run.upstream.signal.aborted ? "aborted" : "ok"
-      } catch (err) {
-        if (run.upstream.signal.aborted) {
-          // The writer pressed Stop while a chunk was in flight. Tokens were
-          // billed; nothing failed.
-          status = "aborted"
-        } else {
-          // Mid-stream failure: the partial prose still persists below (same
-          // "keep what streamed" semantics as Stop) and the end frame carries
-          // the message worth a toast.
-          status = "error"
-          errorMessage = mapOpenRouterError(err).message
-        }
-      }
-
-      // Settled here, on the loop's one exit, so there is exactly one settle
-      // per run — a disconnecting subscriber cannot record a second row or
-      // skip this one, because subscribers no longer sit on this path at all.
-      await settleCall(run.callId, {
-        status,
-        generationId,
-        usage: run.usage,
-      })
-      // Only for a call that never finished: a completed one already told us
-      // its cost on the final chunk, and asking again would buy nothing.
-      // Fire-and-forget — reconciliation backs off across ~15s and the writer's
-      // end frame must not wait on a measurement.
-      if (shouldReconcile(status, generationId)) {
-        void reconcileCall(run.callId, generationId, key)
-      }
-    } else {
-      // No key → the offline mock, resolved here and nowhere else. It records
-      // no ledger row and claims no generation id: nothing was billed, and a
-      // plausible-looking id would be a lie the reconciler could act on.
-      // The offline mock exists so UI states are reachable without a key (see
-      // REASONING_TICKS in mock-provider.ts). Its default pacing finishes a
-      // passage in about two seconds, which is too fast to exercise anything
-      // about a run being IN PROGRESS — the library's status marks, switching
-      // stories mid-run, attaching a second device. This env knob is how a
-      // demo stack slows it down; it can never touch a real generation,
-      // because reaching this branch at all means there is no API key.
-      const provider = new MockGenerationProvider({
-        chunkDelayMs: positiveEnvInt("MOCK_CHUNK_DELAY_MS"),
-        initialDelayMs: positiveEnvInt("MOCK_INITIAL_DELAY_MS"),
-      })
-      try {
-        for await (const event of provider.generate({
-          context,
-          settings: run.settings,
-          signal: run.upstream.signal,
-        })) {
-          forward(event)
-        }
-        status = run.upstream.signal.aborted ? "aborted" : "ok"
-      } catch {
-        status = "error"
-        errorMessage = "Generation failed. Try again."
       }
     }
-  } finally {
-    await finishRun(run, status, errorMessage)
+
+    // Settled here, on the loop's one exit, so there is exactly one settle
+    // per run — a disconnecting subscriber cannot record a second row or
+    // skip this one, because subscribers no longer sit on this path at all.
+    await settleCall(run.callId, {
+      status,
+      generationId,
+      usage: run.usage,
+    })
+    // Only for a call that never finished: a completed one already told us
+    // its cost on the final chunk, and asking again would buy nothing.
+    // Fire-and-forget — reconciliation backs off across ~15s and the writer's
+    // end frame must not wait on a measurement.
+    if (shouldReconcile(status, generationId)) {
+      void reconcileCall(run.callId, generationId, key)
+    }
+  } else {
+    // No key → the offline mock, resolved here and nowhere else. It records
+    // no ledger row and claims no generation id: nothing was billed, and a
+    // plausible-looking id would be a lie the reconciler could act on.
+    // The offline mock exists so UI states are reachable without a key (see
+    // REASONING_TICKS in mock-provider.ts). Its default pacing finishes a
+    // passage in about two seconds, which is too fast to exercise anything
+    // about a run being IN PROGRESS — the library's status marks, switching
+    // stories mid-run, attaching a second device. This env knob is how a
+    // demo stack slows it down; it can never touch a real generation,
+    // because reaching this branch at all means there is no API key.
+    const provider = new MockGenerationProvider({
+      chunkDelayMs: positiveEnvInt("MOCK_CHUNK_DELAY_MS"),
+      initialDelayMs: positiveEnvInt("MOCK_INITIAL_DELAY_MS"),
+    })
+    try {
+      for await (const event of provider.generate({
+        context,
+        settings: run.settings,
+        signal: run.upstream.signal,
+      })) {
+        forward(event)
+      }
+      status = run.upstream.signal.aborted ? "aborted" : "ok"
+    } catch {
+      status = "error"
+      errorMessage = "Generation failed. Try again."
+    }
   }
+  return { status, errorMessage }
 }
 
 /**
@@ -611,7 +670,8 @@ async function runLoop(run: LiveRun, context: ComposedContext): Promise<void> {
 async function finishRun(
   run: LiveRun,
   status: SettledCallStatus,
-  errorMessage: string | null
+  errorMessage: string | null,
+  generatedEntryId?: string
 ): Promise<void> {
   let entryId: string | null = null
   let persistFailed = false
@@ -636,6 +696,7 @@ async function finishRun(
         variantGroupId: run.variantGroupId,
         generation,
         callId: run.callId,
+        entryId: generatedEntryId,
       })
       if (persisted.ok) {
         entryId = persisted.data.entry.id

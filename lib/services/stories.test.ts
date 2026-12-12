@@ -865,6 +865,7 @@ test("story features persist as JSON, return in the record and ride the sync bus
   const current = {
     world: { enabled: true, pacing: "" },
     cards: { enabled: true, instructions: "Track locations." },
+    engine: { enabled: true, agentModelId: "author/agent" },
   }
   const features = {
     ...current,
@@ -885,4 +886,53 @@ test("story features persist as JSON, return in the record and ride the sync bus
     featuresJson: JSON.stringify(features),
   })
   expect(bus.events[0]).toMatchObject({ data: { features } })
+})
+
+test.each([
+  [null, { enabled: true }, { enabled: true, agentModelId: null }],
+  [
+    { enabled: true, agentModelId: "author/agent" },
+    { enabled: false, agentModelId: undefined },
+    { enabled: false, agentModelId: "author/agent" },
+  ],
+  [
+    { enabled: true, agentModelId: "author/agent" },
+    { agentModelId: null },
+    { enabled: true, agentModelId: null },
+  ],
+] as const)(
+  "merges engine config %j with %j",
+  async (current, engine, expected) => {
+    const features = { engine: expected }
+    db.next([
+      row({ featuresJson: current && JSON.stringify({ engine: current }) }),
+    ])
+    db.next([row({ featuresJson: JSON.stringify(features) })])
+
+    const result = await stories.updateStoryMeta(
+      { id: STORY, patch: { features: { engine } } },
+      CTX
+    )
+
+    expect(result.ok && result.data.record.features).toEqual(features)
+    const set = db.argsOf(1, "set")?.[0]
+    expect(set).toEqual({
+      featuresJson: JSON.stringify(features),
+      updatedAt: expect.anything(),
+    })
+  }
+)
+
+test("rejects a blank agent model before writing", async () => {
+  const result = await stories.updateStoryMeta(
+    { id: STORY, patch: { features: { engine: { agentModelId: " " } } } },
+    CTX
+  )
+
+  expect(result).toEqual({
+    ok: false,
+    code: "invalid",
+    error: "Agent model id can't be empty.",
+  })
+  expect(db.statements).toEqual([])
 })

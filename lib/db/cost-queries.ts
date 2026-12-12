@@ -167,7 +167,7 @@ async function readPerTurn(
       position: storyEntries.position,
       takeUsd: sumOf("take"),
       rerollUsd: sumOf("reroll"),
-      rerolls: sql<number>`(count(${generationCalls.id}) filter (where ${partFilter("reroll")}))::int`,
+      rerolls: sql<number>`(count(${generationCalls.id}) filter (where ${partFilter("reroll")} and ${generationCalls.subjectGroupId} is null))::int`,
       worldUsd: sumOf("world"),
       cardsUsd: sumOf("cards"),
       // count(id), not count(*): a passage with no calls still yields one
