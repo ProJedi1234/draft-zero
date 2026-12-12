@@ -78,7 +78,7 @@ test("records call outcomes without arguments or results", async () => {
         kind: "hook_failed",
         hook: "h",
         message:
-          'The script returned an invalid outcome: Unrecognized key: "secret" at the top level.',
+          'The script returned an invalid outcome: Unrecognized key: "secret The script failed: x" at the top level.',
       },
     ],
     blocked:

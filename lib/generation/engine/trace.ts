@@ -164,11 +164,12 @@ export function publicationRefusal(input: {
 
 /** A script's refusal text can echo the passage or state, so only its fixed lead-in stays. */
 function withoutGuestText(text: string): string {
+  let cut: { at: number; lead: string } | undefined
   for (const lead of GUEST_TEXT_LEADS) {
     const at = text.indexOf(lead)
-    if (at >= 0) return `${text.slice(0, at + lead.length - 1)}.`
+    if (at >= 0 && (!cut || at < cut.at)) cut = { at, lead }
   }
-  return text
+  return cut ? `${text.slice(0, cut.at + cut.lead.length - 1)}.` : text
 }
 
 function clipIssue(issue: RuntimeIssue): RuntimeIssue {
