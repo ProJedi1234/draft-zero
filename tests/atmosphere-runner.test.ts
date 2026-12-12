@@ -424,28 +424,35 @@ describe("what it does with the answer", () => {
     ])
   })
 
-  test("a fallback arriving during a stale check runs after it", async () => {
-    currentStory = tinted()
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    completeImpl = async () => {
-      entered.resolve()
-      await release.promise
-      return { text: "keep", generationId: null, usage: null }
+  test.each(["anchored", "legacy"])(
+    "a %s handoff arriving during a stale check runs after it",
+    async (mode) => {
+      currentStory = tinted()
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      completeImpl = async () => {
+        entered.resolve()
+        await release.promise
+        return { text: "lagoon", generationId: null, usage: null }
+      }
+      const first = mock(async () => null)
+      const second = mock(async () => "kept" as const)
+      const running = runAtmosphereForStory("story-1", {
+        ...io,
+        acceptChoice: first,
+      })
+      await entered.promise
+      await runAtmosphereForStory(
+        "story-1",
+        mode === "legacy" ? io : { ...io, acceptChoice: second }
+      )
+      release.resolve()
+      await running
+      expect(first).toHaveBeenCalledTimes(1)
+      expect(second).toHaveBeenCalledTimes(mode === "legacy" ? 0 : 1)
+      expect(written).toHaveLength(mode === "legacy" ? 1 : 0)
     }
-    const first = mock(async () => null)
-    const second = mock(async () => "kept" as const)
-    const running = runAtmosphereForStory("story-1", {
-      ...io,
-      acceptChoice: first,
-    })
-    await entered.promise
-    await runAtmosphereForStory("story-1", { ...io, acceptChoice: second })
-    release.resolve()
-    await running
-    expect(first).toHaveBeenCalledTimes(1)
-    expect(second).toHaveBeenCalledTimes(1)
-  })
+  )
 
   test("naming the colour the story already wears is treated as keep", async () => {
     currentStory = tinted()

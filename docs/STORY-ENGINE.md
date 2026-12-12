@@ -32,6 +32,8 @@ When a turn has active installed modules, `character_lookup` searches the curren
 
 On a completed turn with a staged clock advance, a `turn.finish` hook with effective `world.read` receives the validated `event.payload.minutesElapsed`, including zero. Missing clock advances, Stop and failures omit the field. If a finish hook consumes this input, a world commit conflict rolls back the passage and module effects together. A fresh retry recalculates from the state before that slot.
 
+Story library snapshots read version, count and tint together. Full and delta responses give native clients a cursor from the start of the read with one millisecond of overlap. A write assigned an older timestamp that commits after the snapshot can still miss a later time-based delta. Both clients use the returned ID list for deletion detection. A full library read recovers such a change.
+
 ## Phase 4 integration points
 
 - Module scripts run in the QuickJS sandbox in `lib/generation/engine/sandbox` when the server sets `STORY_MODULE_SCRIPTS=quickjs`. Its README holds the author contract and limits. The live run retains ownership of streaming, cancellation, and the database transaction.

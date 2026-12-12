@@ -127,3 +127,30 @@ test("checks count on the active take and manual tint survives its history", asy
   expect(reenabled.ok && reenabled.data.record.tintHue).toBe(60)
   expect((await getStory(storyId))?.tintHue).toBe(60)
 })
+
+test("the full and delta cursors include a write stamped in the read's first millisecond", async () => {
+  const { setSystemTime } = await import("bun:test")
+  const { GET } = await import("@/app/api/store/snapshot/route")
+  const url = "http://localhost/api/store/snapshot"
+  const stamp = new Date("2030-09-06T12:00:00.081Z")
+  setSystemTime(stamp)
+  try {
+    for (const query of ["", "?since=2030-09-06T12:00:00.080Z"]) {
+      const before = await (await GET(new Request(url + query))).json()
+      expect(before.serverTime).toBe("2030-09-06T12:00:00.080Z")
+      const story = await createStory({ title: "Cursor boundary" }, NO_ORIGIN)
+      if (!story.ok) throw new Error(story.error)
+      const after = await (
+        await GET(new Request(url + "?since=" + before.serverTime))
+      ).json()
+      expect(after.rows).toContainEqual(
+        expect.objectContaining({
+          id: story.data.id,
+          version: stamp.toISOString(),
+        })
+      )
+    }
+  } finally {
+    setSystemTime()
+  }
+})
