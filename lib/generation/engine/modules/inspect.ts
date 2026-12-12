@@ -3,7 +3,8 @@
 // turn did, and what a candidate would do in a turn that never commits.
 //
 // Nothing here writes. A dry run opens the same read-only state snapshot a
-// live turn opens and drops it without committing, and calls no model.
+// live turn opens and drops it without committing, and calls no model. Script
+// hosts come from the live turn's `openScriptHost`, so bindings match a turn.
 import "server-only"
 
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte } from "drizzle-orm"
@@ -19,11 +20,12 @@ import { fail, ok, type ServiceResult } from "@/lib/services/result"
 import { parseStoryFeatures } from "@/lib/world/features"
 
 import { prepareModuleRuntime, type ScriptHost } from "../runtime"
+import { BuiltinRefusal } from "../runtime/builtins"
 import type { RuntimeDiagnostic, RuntimeIssue } from "../runtime/types"
+import { openScriptHost, scriptSandboxEnabled } from "../sandbox"
 import { openEngineStateRun } from "../state"
 import { decodeOps, type OwnedStateOp } from "../state/ops"
-import { isToolError } from "../trace"
-import type { EngineStage } from "../turn"
+import type { EngineStage, ToolFailure } from "../turn"
 import { RequiredOperationError } from "../types"
 import {
   collectCells,
@@ -42,6 +44,50 @@ const MAX_EFFECT_OPS = 64
 /** Issues, tools and hooks a dry run lists. */
 const MAX_LISTED = 100
 const AGENT_KINDS = ["generate", "retry", "continue"] as const
+
+/**
+ * Whether this server runs module scripts: `off` when `STORY_MODULE_SCRIPTS`
+ * is not `quickjs`, `unavailable` when it is but the engine failed to start.
+ */
+export type ScriptAvailability = "quickjs" | "off" | "unavailable"
+
+export interface InspectionScripts {
+  availability: ScriptAvailability
+  /** Absent unless `availability` is `quickjs`. */
+  host?: ScriptHost
+}
+
+/** What a script call answers when the caller did not opt in to running scripts. */
+export const SCRIPTS_WITHHELD =
+  "Scripts did not run: this dry run did not opt in to running them."
+
+/**
+ * Opens the script host the way a live turn does, so bindings report what a
+ * turn would run. Without `run`, the host binds scripts but refuses to execute
+ * them, which keeps reads and plain dry runs from running author code.
+ */
+export async function openInspectionScripts(options: {
+  run: boolean
+  signal?: AbortSignal
+  env?: Record<string, string | undefined>
+}): Promise<InspectionScripts> {
+  if (!scriptSandboxEnabled(options.env)) return { availability: "off" }
+  const host = await openScriptHost({
+    seed: `inspect-${crypto.randomUUID()}`,
+    clock: Date.now(),
+    env: options.env,
+    signal: options.signal,
+  })
+  if (!host) return { availability: "unavailable" }
+  return {
+    availability: "quickjs",
+    host: options.run ? host : { run: withheldScript },
+  }
+}
+
+async function withheldScript(): Promise<never> {
+  throw new BuiltinRefusal(SCRIPTS_WITHHELD)
+}
 
 export interface ModuleOverview {
   engineEnabled: boolean
@@ -274,6 +320,8 @@ export interface DryRunStep {
   step: string
   stage?: EngineStage
   ok: boolean
+  /** How a call that answered text failed, as its tool reported it. */
+  failure?: ToolFailure
   /** Handler text, at most 2,000 characters. */
   result?: string
   error?: string
@@ -310,6 +358,8 @@ export async function dryRunModuleTurn(input: {
   calls: readonly DryRunCall[]
   passage?: string
   scripts?: ScriptHost
+  /** The caller's cancellation, such as a closed MCP request. */
+  signal?: AbortSignal
 }): Promise<ServiceResult<DryRunReport>> {
   const { storyId, candidate, calls, passage, scripts } = input
   const listed = await listModules({ storyId }, { origin: null })
@@ -392,7 +442,10 @@ export async function dryRunModuleTurn(input: {
       prepared.stateFields
     )
   const before = snapshot()
-  const signal = AbortSignal.timeout(DRY_RUN_TIMEOUT_MS)
+  const deadline = AbortSignal.timeout(DRY_RUN_TIMEOUT_MS)
+  const signal = input.signal
+    ? AbortSignal.any([deadline, input.signal])
+    : deadline
   const runtime = prepared.open({
     state,
     storyId,
@@ -413,7 +466,7 @@ export async function dryRunModuleTurn(input: {
       })
     } catch (error) {
       stopped = true
-      steps.push({ step: name, ok: false, error: describe(error, signal) })
+      steps.push({ step: name, ok: false, error: describe(error, deadline) })
     }
   }
 
@@ -445,18 +498,20 @@ export async function dryRunModuleTurn(input: {
       })
       return
     }
+    let failure: ToolFailure | undefined
     try {
       const result = await handler.execute(args, {
         stage,
         signal,
         passage,
         callId: `dry-${callIndex++}`,
+        failed: (kind) => (failure ??= kind),
       })
-      const refused = isToolError(result)
       steps.push({
         step: `call ${tool}`,
         stage,
-        ok: !refused,
+        ok: !failure,
+        ...(failure ? { failure } : {}),
         result: clip(result),
       })
     } catch (error) {
@@ -465,7 +520,7 @@ export async function dryRunModuleTurn(input: {
         step: `call ${tool}`,
         stage,
         ok: false,
-        error: describe(error, signal),
+        error: describe(error, deadline),
       })
     }
   }
@@ -483,7 +538,7 @@ export async function dryRunModuleTurn(input: {
   for (const c of calls.filter((c) => c.stage === "output"))
     if (!stopped) await call(c)
   const status = stopped ? "failed" : "completed"
-  await step("turn.finish", () => runtime.finish({ status, passage }))
+  await step("turn.finish", () => runtime.finish({ status, passage, signal }))
   const readiness = runtime.readiness()
   return ok({
     ...report,
@@ -508,10 +563,14 @@ function newIssue(
   )
 }
 
-function describe(error: unknown, signal: AbortSignal): string {
+function describe(error: unknown, deadline: AbortSignal): string {
   if (error instanceof RequiredOperationError) return error.message
-  if (signal.aborted) return "The dry run timed out."
-  return error instanceof Error ? clip(error.message) : "The step failed."
+  if (deadline.aborted) return "The dry run timed out."
+  return error instanceof DOMException && error.name === "AbortError"
+    ? "The dry run was cancelled."
+    : error instanceof Error
+      ? clip(error.message)
+      : "The step failed."
 }
 
 function clip(text: string): string {

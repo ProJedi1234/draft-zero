@@ -16,9 +16,9 @@ import type { HookEvent, ModulePermission } from "../modules/manifest"
 import { createSkillCatalog, skillToolName } from "../skills/catalog"
 import { createSkillSession, type SkillSessionLimits } from "../skills/session"
 import type { EngineStateTransaction, EngineStateView } from "../state/overlay"
-import type { EngineStage, EngineTool } from "../turn"
+import type { EngineStage, EngineTool, ToolFailure } from "../turn"
 import { RequiredOperationError } from "../types"
-import { BuiltinRefusal } from "./builtins"
+import { BuiltinRefusal, ToolTimeout } from "./builtins"
 import { moduleDescriptor } from "./descriptor"
 import {
   HOOK_STAGES,
@@ -399,9 +399,14 @@ export function openModuleRuntime(
       signal: AbortSignal
       passage?: string
       callId: string
+      failed?: (kind: ToolFailure) => void
     }
   ): Promise<string> {
-    if (phase !== "open") return toolError("The turn has finished.")
+    const refuse = (message: string, kind: ToolFailure = "refused") => {
+      context.failed?.(kind)
+      return toolError(message)
+    }
+    if (phase !== "open") return refuse("The turn has finished.")
     const tx = input.state.begin()
     try {
       const result = await invoke(
@@ -426,14 +431,18 @@ export function openModuleRuntime(
           tool: planned.tool.name,
           message: "The call finished after the turn did.",
         })
-        return toolError("The turn has finished.")
+        return refuse("The turn has finished.")
       }
       const committed = tx.commit()
-      if (!committed.ok) return toolError(committed.error)
+      if (!committed.ok) return refuse(committed.error)
       pendingDeliveries.delete(tx)
       return result
     } catch (error) {
-      if (error instanceof BuiltinRefusal) return toolError(error.message)
+      if (error instanceof BuiltinRefusal)
+        return refuse(
+          error.message,
+          error instanceof ToolTimeout ? "timeout" : "refused"
+        )
       throw error
     }
   }

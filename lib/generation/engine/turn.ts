@@ -37,6 +37,9 @@ const writeTool: AgentTool = {
 
 export type EngineStage = "input" | "output"
 
+/** Why a call failed while its text still answers the agent. */
+export type ToolFailure = "invalid" | "refused" | "timeout"
+
 export interface EngineTool {
   definition: AgentTool
   stages: readonly EngineStage[]
@@ -47,6 +50,11 @@ export interface EngineTool {
       signal: AbortSignal
       passage?: string
       callId: string
+      /**
+       * Told when the returned text is a refusal, so observers never parse
+       * the text, which may legitimately look like an error.
+       */
+      failed?: (kind: ToolFailure) => void
     }
   ): string | Promise<string>
 }

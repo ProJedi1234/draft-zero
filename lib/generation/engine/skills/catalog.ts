@@ -1,4 +1,4 @@
-import type { EngineStage } from "../turn"
+import type { EngineStage, ToolFailure } from "../turn"
 import { schemaProblem, type ArgumentSchema } from "./schema"
 
 /**
@@ -36,6 +36,7 @@ export interface SkillToolContext {
   passage?: string
   callId: string
   skillId: string
+  failed?: (kind: ToolFailure) => void
 }
 
 export interface SkillToolDescriptor {

@@ -10,9 +10,19 @@ import { Worker } from "node:worker_threads"
 
 import { z } from "zod"
 
-import { BuiltinRefusal } from "../runtime/builtins"
+import { BuiltinRefusal, ToolTimeout } from "../runtime/builtins"
 import type { ScriptHost, ScriptOutcome } from "../runtime/types"
 import { stateOps } from "../state/ops"
+
+/**
+ * Lead-ins of refusals whose remainder can echo guest data: a thrown error
+ * from ./worker.mjs, or a validation message naming the guest's keys.
+ */
+export const GUEST_TEXT_LEADS = [
+  "The script failed:",
+  "The script returned an invalid outcome:",
+  "The script returned an invalid state op:",
+] as const
 
 /** One call as ./worker.mjs receives it. */
 interface GuestCall {
@@ -29,7 +39,9 @@ interface GuestCall {
 }
 
 type WorkerReply =
-  { ok: true; json: string } | { ok: false; message: string } | { ready: true }
+  | { ok: true; json: string }
+  | { ok: false; message: string; timeout?: boolean }
+  | { ready: true }
 
 // Resolved from the project root at run time, as `next start` and `bun test` both run there.
 const WORKER_PATH = join(
@@ -232,7 +244,11 @@ function createPool() {
       job.settle(
         reply.ok
           ? { json: reply.json }
-          : { error: new BuiltinRefusal(reply.message) }
+          : {
+              error: reply.timeout
+                ? new ToolTimeout(reply.message)
+                : new BuiltinRefusal(reply.message),
+            }
       )
       pump()
     })
@@ -280,7 +296,7 @@ function createPool() {
     let timer: ReturnType<typeof setTimeout> | undefined
     let sent = 0
     const timeout = () =>
-      kill(slot, new BuiltinRefusal("The script ran out of time."))
+      kill(slot, new ToolTimeout("The script ran out of time."))
     const abort = () => kill(slot, job.signal.reason)
     const settle = job.settle
     job.settle = (outcome) => {
@@ -289,7 +305,7 @@ function createPool() {
       // A reply that raced the kill timer is still late.
       if ("json" in outcome && performance.now() - sent > job.deadlineMs)
         return settle({
-          error: new BuiltinRefusal("The script ran out of time."),
+          error: new ToolTimeout("The script ran out of time."),
         })
       settle(outcome)
     }

@@ -32,11 +32,13 @@ export function characterLookup(
       },
     },
     stages: ["input", "output"],
-    execute({ query }) {
-      if (typeof query !== "string" || !query.trim() || query.length > 128)
+    execute({ query }, { failed }) {
+      if (typeof query !== "string" || !query.trim() || query.length > 128) {
+        failed?.("invalid")
         return JSON.stringify({
           error: "Supply a character name of 1–128 characters.",
         })
+      }
       const term = query.trim().toLowerCase()
       const exact = roster.filter((card) => card.name.toLowerCase() === term)
       const matches = exact.length

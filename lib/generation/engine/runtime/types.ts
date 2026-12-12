@@ -69,8 +69,8 @@ export interface RuntimeDiagnostic {
 /**
  * The narrow seam for a future script sandbox. A script sees plain JSON and
  * returns plain JSON; the runtime applies its ops and events through the same
- * transaction and permission checks a builtin gets. No host ships today, so
- * script tools and hooks stay unbound and are reported as `script_unavailable`.
+ * transaction and permission checks a builtin gets. Without a host, script
+ * tools and hooks stay unbound and are reported as `script_unavailable`.
  */
 export interface ScriptHost {
   run(input: {
