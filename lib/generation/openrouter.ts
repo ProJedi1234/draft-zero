@@ -282,6 +282,7 @@ export async function completeOnce(opts: {
 export async function* streamCompletion(opts: {
   context: ComposedContext
   settings: GenerationSettings
+  requireCompletion?: boolean
   key: string
   signal: AbortSignal
   /**
@@ -309,6 +310,7 @@ export async function* streamCompletion(opts: {
       frequencyPenalty: settings.frequencyPenalty,
       presencePenalty: settings.presencePenalty,
       seed: context.seed,
+      requireCompletion: opts.requireCompletion,
       signal,
     })
     return
@@ -379,6 +381,7 @@ export async function* streamCompletion(opts: {
   // capture it exactly never on the path that needs it most.
   let generationId: string | null = null
 
+  let finish: string | null = null
   for await (const chunk of res.value) {
     if (signal.aborted) return
     if (chunk.error) {
@@ -396,6 +399,7 @@ export async function* streamCompletion(opts: {
     // ever receives prose. What travels is their LENGTH, which is enough for the
     // canvas to show that the model is thinking rather than stalled, and not
     // enough to reconstruct a word of what it thought.
+    finish = chunk.choices[0]?.finishReason ?? finish
     const reasoning = chunk.choices[0]?.delta.reasoning
     if (typeof reasoning === "string" && reasoning !== "") {
       yield { type: "reasoning", chars: reasoning.length }
@@ -418,5 +422,8 @@ export async function* streamCompletion(opts: {
     if (chunk.usage) {
       yield { type: "usage", usage: openRouterUsage(chunk.usage) }
     }
+  }
+  if (opts.requireCompletion && !signal.aborted && finish !== "stop") {
+    throw new Error("The narrator stream ended before completing the passage.")
   }
 }

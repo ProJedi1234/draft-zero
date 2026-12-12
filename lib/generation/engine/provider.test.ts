@@ -1,4 +1,4 @@
-import { expect, mock, test } from "bun:test"
+import { expect, mock, spyOn, test } from "bun:test"
 
 import { DEFAULT_GENERATION_SETTINGS } from "@/lib/mock-data"
 import type { ModelEndpoint, OpenRouterModel } from "@/lib/types"
@@ -413,6 +413,24 @@ test("aborting an OpenRouter stream reconciles the generation ID received before
     "gen-stopped",
     "fixture-key"
   )
+})
+
+test("a provider deadline records an error while the turn stays active", async () => {
+  const io = mockIO()
+  const deadline = new AbortController()
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal)
+  try {
+    io.fetch.mockImplementationOnce(async () => {
+      deadline.abort(new DOMException("Provider deadline", "TimeoutError"))
+      throw deadline.signal.reason
+    })
+    const request = input()
+    await expect(createAgentRound(options, io)(request)).rejects.toThrow()
+    expect(request.signal.aborted).toBe(false)
+    expect(io.settle.mock.calls[0][1].status).toBe("error")
+  } finally {
+    timeout.mockRestore()
+  }
 })
 
 test("an unfinished tool stream settles as an error and exposes no calls", async () => {

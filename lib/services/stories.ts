@@ -28,6 +28,7 @@ import {
   worldPatches,
 } from "@/lib/db/schema"
 import { storyVersionBump } from "@/lib/db/story-version"
+import { listOllamaChatModels } from "@/lib/generation/ollama"
 import { discardStoryRun } from "@/lib/generation/live"
 import {
   customColumnsFromSettings,
@@ -68,7 +69,7 @@ import {
   type UpdateStoryTintInput,
 } from "@/lib/services/stories.schema"
 import { toStoryRecord, type StoryRecord } from "@/lib/store/records"
-import { clampLoreBudget } from "@/lib/types"
+import { clampLoreBudget, isLocalModelId } from "@/lib/types"
 
 /**
  * The client projection of a row an UPDATE/INSERT just returned. Every field
@@ -227,6 +228,16 @@ export async function updateStoryMeta(
   }
   const featuresPatch = patch.features
   const enginePatch = featuresPatch?.engine
+  const agentModel = enginePatch?.agentModelId
+  if (agentModel && isLocalModelId(agentModel)) {
+    const installed = await listOllamaChatModels({ localOnly: true })
+    if (!installed.some((model) => model.id === agentModel)) {
+      return fail(
+        "invalid",
+        "Choose an installed local Ollama model for the story agent."
+      )
+    }
+  }
   const updated =
     featuresPatch === undefined
       ? await update(db)

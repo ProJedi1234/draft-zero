@@ -201,10 +201,11 @@ async function* ndjson(body: ReadableStream<Uint8Array>) {
  * No meta event: a local call has no generation id to reconcile against.
  */
 export async function* streamOllamaCompletion(
-  opts: ChatOptions & { signal: AbortSignal }
+  opts: ChatOptions & { signal: AbortSignal; requireCompletion?: boolean }
 ): AsyncGenerator<GenerationEvent> {
   const res = await postChat(opts, true)
   if (!res.body) throw new LocalModelError("The local model sent nothing.", 502)
+  let complete = false
   for await (const chunk of ndjson(res.body)) {
     if (opts.signal.aborted) return
     if (chunk.error) throw new LocalModelError(chunk.error, 500)
@@ -212,7 +213,16 @@ export async function* streamOllamaCompletion(
     if (thinking) yield { type: "reasoning", chars: thinking.length }
     const text = chunk.message?.content
     if (text) yield { type: "text", value: text }
-    if (chunk.done) yield { type: "usage", usage: ollamaChatUsage(chunk) }
+    if (chunk.done) {
+      complete = chunk.done_reason === undefined || chunk.done_reason === "stop"
+      yield { type: "usage", usage: ollamaChatUsage(chunk) }
+    }
+  }
+  if (opts.requireCompletion && !opts.signal.aborted && !complete) {
+    throw new LocalModelError(
+      "The narrator stream ended before completing the passage.",
+      502
+    )
   }
 }
 

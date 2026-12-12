@@ -44,6 +44,19 @@ for (const stop of [false, true]) {
       const created = await createStory({ title: "Fixture skiff" }, NO_ORIGIN)
       if (!created.ok) throw Error(created.error)
       const storyId = created.data.id
+      expect(
+        await updateStoryMeta(
+          {
+            id: storyId,
+            patch: {
+              features: {
+                engine: { enabled: true, agentModelId: "ollama:cloud-alias" },
+              },
+            },
+          },
+          NO_ORIGIN
+        )
+      ).toMatchObject({ ok: false, code: "invalid" })
       const features = {
         engine: { enabled: true, agentModelId: "ollama:director" },
       }

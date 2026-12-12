@@ -401,9 +401,9 @@ export function createAgentRound(
       status = "ok"
       return { text, calls }
     } catch (error) {
-      if (signal.aborted) {
+      if (turnSignal.aborted) {
         status = "aborted"
-        signal.throwIfAborted()
+        turnSignal.throwIfAborted()
       }
       throw error
     } finally {

@@ -462,7 +462,8 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
     signal.throwIfAborted()
     const result = await streamNarration(
       run,
-      narrationContext(opts.context, direction)
+      narrationContext(opts.context, direction),
+      Boolean(opts.agent)
     )
     status = result.status
     error = result.errorMessage
@@ -503,7 +504,11 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   }
 }
 
-async function streamNarration(run: LiveRun, context: ComposedContext) {
+async function streamNarration(
+  run: LiveRun,
+  context: ComposedContext,
+  requireCompletion: boolean
+) {
   const key = resolveKeyForModel(run.settings.modelId)
 
   // Aborted is the default, not the exception. A Stop does not throw anywhere:
@@ -543,6 +548,7 @@ async function streamNarration(run: LiveRun, context: ComposedContext) {
 
   if (key !== null) {
     const gen = streamCompletion({
+      requireCompletion,
       context,
       settings: run.settings,
       key,

@@ -12,14 +12,24 @@ export function engineHost(onOutput?: () => Promise<void>) {
       switch (new URL(request.url).pathname) {
         case "/api/tags":
           return Response.json({
-            models: [{ name: "director" }, { name: "narrator" }],
+            models: [
+              { name: "director" },
+              { name: "narrator" },
+              { name: "cloud-alias" },
+            ],
           })
         case "/api/version":
           return Response.json({ version: "fixture" })
         case "/api/ps":
           return Response.json({ models: [] })
         case "/api/show":
-          return Response.json({ capabilities: ["completion", "tools"] })
+          return Response.json({
+            capabilities: ["completion", "tools"],
+            remote_model:
+              (await request.json()).model === "cloud-alias"
+                ? "fixture-cloud"
+                : undefined,
+          })
         case "/api/chat": {
           const body = await request.json()
           models.push(body.model)
@@ -29,7 +39,7 @@ export function engineHost(onOutput?: () => Promise<void>) {
               [
                 { message: { content: "The skiff turned. " } },
                 fault.interruptNarration
-                  ? { error: "Fixture narrator interrupted." }
+                  ? { done: false }
                   : {
                       message: { content: "A bell rang." },
                       done: true,
