@@ -11,7 +11,6 @@ import { z } from "zod"
 
 import {
   countLivePassages,
-  getStoryFeatures,
   getStoryTitle,
   listModelProfiles,
 } from "@/lib/db/queries"
@@ -49,10 +48,7 @@ import {
   updateGenerationSettings,
   updateStoryMeta,
 } from "@/lib/services/stories"
-import {
-  PACING_MAX_CHARS,
-  type StoryFeatures,
-} from "@/lib/services/world.schema"
+import { storyFeaturesPatch } from "@/lib/services/world.schema"
 import {
   duplicateScopes,
   type UpdateGenerationSettingsInput,
@@ -213,43 +209,11 @@ export const registerDuplicateStory: RegisterTool = (server) => {
 /** What `profile` accepts, besides an id or a name, to leave every profile. */
 const CUSTOM = "custom"
 
-// No defaults here, unlike storyFeatures: an omitted field must mean "keep",
-// or turning the world off would also blank its pacing rules.
-const featuresPatch = z.object({
-  world: z
-    .object({
-      enabled: z.boolean().optional(),
-      pacing: z
-        .string()
-        .max(PACING_MAX_CHARS, "Pacing rules are too long.")
-        .optional()
-        .describe("Rules the story clock follows, in plain prose."),
-    })
-    .optional()
-    .describe("Living world: NPC memory and a story clock."),
-})
-
-/** Lays a features patch over the stored features, field by field. */
-function mergeFeatures(
-  current: StoryFeatures,
-  patch: z.infer<typeof featuresPatch>
-): StoryFeatures {
-  if (!patch.world) return current
-  const world = current.world ?? { enabled: false, pacing: "" }
-  return {
-    ...current,
-    world: {
-      enabled: patch.world.enabled ?? world.enabled,
-      pacing: patch.world.pacing ?? world.pacing,
-    },
-  }
-}
-
 const updateInput = z.object({
   storyId: z.string(),
   title: z.string().optional(),
   ...metaFields,
-  features: featuresPatch
+  features: storyFeaturesPatch
     .optional()
     .describe(
       "Per-story feature settings. Only the fields you pass change; story_map shows the current ones."
@@ -382,13 +346,7 @@ export const registerUpdateStory: RegisterTool = (server) => {
 
         const patch: UpdateStoryMetaInput["patch"] = {}
         if (fields.title !== undefined) patch.title = fields.title
-        if (fields.features !== undefined) {
-          const current = await getStoryFeatures(storyId)
-          if (current === null) {
-            throw new ToolInputError(`No story with id ${storyId}.`)
-          }
-          patch.features = mergeFeatures(current, fields.features)
-        }
+        if (fields.features !== undefined) patch.features = fields.features
         for (const field of META_FIELDS) {
           const value = fields[field]
           if (value !== undefined) patch[field] = value

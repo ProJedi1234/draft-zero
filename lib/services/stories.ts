@@ -5,7 +5,8 @@ import "server-only"
 
 import { and, asc, eq, isNull } from "drizzle-orm"
 
-import { getDb } from "@/lib/db/client"
+import { getDb, type DrizzleDb, type DrizzleTx } from "@/lib/db/client"
+import { nextStoryPosition } from "@/lib/db/entry-writes"
 import { toProfileSettings } from "@/lib/db/mappers"
 import {
   getAppSettings,
@@ -17,6 +18,9 @@ import {
 } from "@/lib/db/queries"
 import {
   lorebookEntries,
+  loreDismissals,
+  lorePasses,
+  loreRevisions,
   modelProfiles,
   stories,
   storyEntries,
@@ -31,8 +35,11 @@ import {
 } from "@/lib/generation/resolve"
 import { discardStoryDeriveRun } from "@/lib/images/derive-run"
 import { discardStoryImageRun } from "@/lib/images/live"
+import { copyLoreRevisions } from "@/lib/lore/copy"
 import { DEFAULT_GENERATION_SETTINGS } from "@/lib/mock-data"
 import { copyWorldPatches } from "@/lib/world/copy"
+import { parseStoryFeatures } from "@/lib/world/features"
+import { storyFeatures } from "@/lib/services/world.schema"
 import {
   commitChange,
   commitStoryDelete,
@@ -201,8 +208,6 @@ export async function updateStoryMeta(
   if (patch.genre !== undefined) values.genre = patch.genre
   if (patch.memory !== undefined) values.memory = patch.memory
   if (patch.authorsNote !== undefined) values.authorsNote = patch.authorsNote
-  if (patch.features !== undefined)
-    values.featuresJson = JSON.stringify(patch.features)
   if (patch.summarize !== undefined) values.summarize = patch.summarize
   if (patch.systemPrompt !== undefined) {
     // Blank means "no override" — stored as NULL so the story keeps following
@@ -212,14 +217,43 @@ export async function updateStoryMeta(
   }
 
   const db = await getDb()
-  // One statement: the new version has to be minted inside the UPDATE, or two
-  // writers landing in the same millisecond mint the same version for two
-  // different row states. See lib/db/story-version.ts.
-  const [updated] = await db
-    .update(stories)
-    .set({ ...values, updatedAt: storyVersionBump(new Date().toISOString()) })
-    .where(eq(stories.id, id))
-    .returning()
+  const update = async (handle: DrizzleDb | DrizzleTx) => {
+    const [row] = await handle
+      .update(stories)
+      .set({ ...values, updatedAt: storyVersionBump(new Date().toISOString()) })
+      .where(eq(stories.id, id))
+      .returning()
+    return row
+  }
+  const featuresPatch = patch.features
+  const updated =
+    featuresPatch === undefined
+      ? await update(db)
+      : await db.transaction(async (tx) => {
+          const [row] = await tx
+            .select({ featuresJson: stories.featuresJson })
+            .from(stories)
+            .where(eq(stories.id, id))
+            .for("update")
+          if (!row) return undefined
+
+          const current = parseStoryFeatures(row.featuresJson)
+          const merged = storyFeatures.parse({
+            world:
+              featuresPatch.world === undefined
+                ? current.world
+                : { ...current.world, ...featuresPatch.world },
+            cards:
+              featuresPatch.cards === undefined
+                ? current.cards
+                : { ...current.cards, ...featuresPatch.cards },
+          })
+          if (merged.cards?.enabled && !current.cards?.enabled) {
+            values.cardsSincePosition = (await nextStoryPosition(tx, id)) - 1
+          }
+          values.featuresJson = JSON.stringify(merged)
+          return update(tx)
+        })
 
   if (!updated) return fail("not_found", "Story not found.")
 
@@ -364,6 +398,18 @@ export async function duplicateStory(
           .select()
           .from(lorebookEntries)
           .where(eq(lorebookEntries.storyId, id))
+        const revisions = await tx
+          .select()
+          .from(loreRevisions)
+          .where(eq(loreRevisions.storyId, id))
+        const passes = await tx
+          .select()
+          .from(lorePasses)
+          .where(eq(lorePasses.storyId, id))
+        const dismissals = await tx
+          .select()
+          .from(loreDismissals)
+          .where(eq(loreDismissals.storyId, id))
         // An opening copy replays the setup, so it keeps no world patches, not
         // even the NULL-anchored ones set before the first generated passage.
         const patches =
@@ -402,18 +448,59 @@ export async function duplicateStory(
         })
         // The lorebook is per-story, so a copy needs its own copy of the lore.
         const loreIds = new Map<string, string>()
-        const loreRows = lore.map((entry) => {
+        const copiedRevisions = new Set(
+          revisions
+            .filter((revision) => entryIds.has(revision.entryId))
+            .map((revision) => revision.loreEntryId)
+        )
+        const loreRows = lore.flatMap((entry) => {
+          const anchorEntryId =
+            entry.anchorEntryId == null
+              ? null
+              : (entryIds.get(entry.anchorEntryId) ?? null)
+          if (
+            entry.origin === "auto" &&
+            anchorEntryId === null &&
+            !copiedRevisions.has(entry.id)
+          )
+            return []
+
           const loreId = crypto.randomUUID()
           loreIds.set(entry.id, loreId)
-          return {
-            ...entry,
-            id: loreId,
-            storyId: copyId,
-            createdAt: now,
-            updatedAt: now,
-          }
+          return [
+            {
+              ...entry,
+              id: loreId,
+              storyId: copyId,
+              anchorEntryId,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ]
         })
         const patchRows = copyWorldPatches(patches, copyId, entryIds, loreIds)
+        const revisionRows = copyLoreRevisions(
+          revisions,
+          copyId,
+          entryIds,
+          loreIds
+        )
+        const passRows = passes.flatMap((pass) => {
+          const entryId = entryIds.get(pass.entryId)
+          return entryId === undefined
+            ? []
+            : [{ ...pass, id: crypto.randomUUID(), storyId: copyId, entryId }]
+        })
+        const dismissalRows = dismissals.map((row) => ({
+          ...row,
+          id: crypto.randomUUID(),
+          storyId: copyId,
+        }))
+        const boundary = source.cardsSincePosition
+        const cardsSincePosition =
+          boundary == null
+            ? null
+            : entries.findLastIndex((entry) => entry.position <= boundary)
 
         const [row] = await tx
           .insert(stories)
@@ -426,6 +513,7 @@ export async function duplicateStory(
             // writer did to *this* manuscript; inheriting the original's would
             // offer to reverse edits whose rows were never copied.
             undoCursor: 0,
+            cardsSincePosition,
             createdAt: now,
             updatedAt: now,
           })
@@ -435,6 +523,14 @@ export async function duplicateStory(
           await tx.insert(storyEntries).values(entryRows)
         if (loreRows.length > 0)
           await tx.insert(lorebookEntries).values(loreRows)
+        for (let start = 0; start < revisionRows.length; start += 1000) {
+          await tx
+            .insert(loreRevisions)
+            .values(revisionRows.slice(start, start + 1000))
+        }
+        if (passRows.length > 0) await tx.insert(lorePasses).values(passRows)
+        if (dismissalRows.length > 0)
+          await tx.insert(loreDismissals).values(dismissalRows)
         if (patchRows.length > 0)
           await tx.insert(worldPatches).values(patchRows)
         return ok(row)

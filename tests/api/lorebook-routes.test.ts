@@ -52,6 +52,7 @@ afterEach(() => bus.stop())
 
 describe("POST /api/lorebook", () => {
   test("creates, answers with the record, and stamps the caller's origin", async () => {
+    db.next([{ id: STORY }])
     db.next([ROW])
     const res = await collection.POST(
       request("POST", { storyId: STORY, id: ENTRY, name: "Vell" })
@@ -97,14 +98,19 @@ describe("POST /api/lorebook", () => {
 
 describe("PATCH /api/lorebook/:entryId", () => {
   test("applies the body as the patch", async () => {
-    db.next([{ ...ROW, content: "Changed." }])
+    db.next([{ id: STORY }])
+    db.next([{ card: ROW }])
+    db.next([{ ...ROW, content: "Changed.", wholeWord: true }])
     const res = await item.PATCH(
-      request("PATCH", { content: "Changed." }),
+      request("PATCH", { content: "Changed.", wholeWord: true }),
       params
     )
     expect(res.status).toBe(200)
     expect((await res.json()).data.record.content).toBe("Changed.")
-    expect(db.argsOf(0, "set")?.[0]).toMatchObject({ content: "Changed." })
+    expect(db.argsOf(2, "set")?.[0]).toMatchObject({
+      content: "Changed.",
+      wholeWord: true,
+    })
   })
 
   test("an unknown entry is a 404", async () => {
@@ -117,7 +123,8 @@ describe("PATCH /api/lorebook/:entryId", () => {
 
 describe("DELETE /api/lorebook/:entryId", () => {
   test("deletes and answers with the owning story and version", async () => {
-    db.next([{ storyId: STORY }])
+    db.next([{ id: STORY }])
+    db.next([{ card: ROW }])
     const res = await item.DELETE(request("DELETE"), params)
     expect(res.status).toBe(200)
     const body = await res.json()

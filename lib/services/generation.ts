@@ -114,7 +114,12 @@ export const startGeneration: Service<
 
     const [story, lorebookEntries, models, profiles] = await Promise.all([
       getStory(storyId),
-      listLorebookEntries(storyId),
+      listLorebookEntries(
+        storyId,
+        opts.variantGroupId === undefined
+          ? undefined
+          : { excludingVariantGroupId: opts.variantGroupId }
+      ),
       // Cached for an hour in-process, so this is nearly free — see models.ts.
       listModels(),
       listModelProfiles(),
@@ -245,7 +250,7 @@ export const startGeneration: Service<
         world.entries.filter(
           (entry) => entry.variantGroupId !== opts.variantGroupId
         ),
-        world.lore,
+        lorebookEntries,
         world.patches
       )
     }

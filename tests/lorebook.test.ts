@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test"
 
 import {
   buildScanSources,
+  firstMatchingKey,
   matchActiveLorebookEntries,
   MAX_CASCADE_DEPTH,
   recentStoryText,
@@ -519,4 +520,16 @@ describe("cascading activation", () => {
     )
     expect(result.find((m) => m.entry.name === "Direct")?.depth).toBe(0)
   })
+})
+
+test("whole-word cards match literal names at Unicode boundaries", () => {
+  const card = lore({ keys: ["Eve", "A+B", "小明", "ไทย"], wholeWord: true })
+  for (const text of ["never", "eve2", "éeve", "eve\u0301", "aaab"]) {
+    expect(firstMatchingKey(card, text)).toBeNull()
+  }
+  expect(firstMatchingKey(card, "never mind eve’s coat")).toBe("Eve")
+  expect(firstMatchingKey(card, "a+b.")).toBe("A+B")
+  expect(firstMatchingKey(card, "遇見小明了")).toBe("小明")
+  expect(firstMatchingKey(card, "คนไทย")).toBe("ไทย")
+  expect(firstMatchingKey({ ...card, wholeWord: false }, "never")).toBe("Eve")
 })

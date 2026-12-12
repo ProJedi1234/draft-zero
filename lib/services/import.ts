@@ -7,9 +7,8 @@
 // carries no origin, so every device — the importer included — catches up.
 import "server-only"
 
-import { eq } from "drizzle-orm"
-
 import { getDb } from "@/lib/db/client"
+import { lockLoreStory, readCards } from "@/lib/db/lore"
 import { getAppSettings } from "@/lib/db/queries"
 import {
   lorebookEntries,
@@ -460,37 +459,21 @@ export const importStoryCardsIntoStory: Service<
   // generation.
   const incoming = [...cards.lorebookEntries, ...cards.settingEntries]
 
-  // Existence check, name read and rows written in ONE transaction. Checking
-  // existence on a separate connection first left a window where the story
-  // could be deleted in between, and the insert would then hit the story_id
-  // foreign key and throw a raw constraint error instead of returning the tidy
-  // "Story not found." below.
-  //
-  // Atomicity, not isolation: at Postgres' default READ COMMITTED, and with
-  // only a non-unique index on (story_id, name), two imports of the same file
-  // running at once would each miss the other's uncommitted rows and both
-  // insert. A single writer is the assumption here, as everywhere else.
   let added = 0
   let skipped = 0
   let missing = false
 
   await db.transaction(async (tx) => {
-    const story = await tx
-      .select({ id: stories.id })
-      .from(stories)
-      .where(eq(stories.id, storyId))
-      .limit(1)
-      .then((rows) => rows[0])
+    const story = await lockLoreStory(tx, { storyId })
     if (!story) {
       missing = true
       return
     }
 
-    const existing = await tx
-      .select({ name: lorebookEntries.name })
-      .from(lorebookEntries)
-      .where(eq(lorebookEntries.storyId, storyId))
-    const taken = new Set(existing.map((row) => row.name.trim().toLowerCase()))
+    const existing = await readCards(tx, storyId)
+    const taken = new Set(
+      existing.cards.map((row) => row.name.trim().toLowerCase())
+    )
 
     // Only names the STORY already holds are skipped. Cards that collide with
     // each other inside the same file are all kept, exactly as the new-story

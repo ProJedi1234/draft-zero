@@ -62,6 +62,9 @@ const loreEntry = z.object({
     .int()
     .describe("Higher wins when the lore budget is tight."),
   npc: z.boolean(),
+  origin: z.enum(["auto", "writer"]),
+  autoUpdate: z.boolean(),
+  wholeWord: z.boolean(),
   enabled: z.boolean(),
   alwaysActive: z.boolean().describe("Rides every generation, trigger or not."),
 })
@@ -116,6 +119,9 @@ export const registerLoreGet: RegisterTool = (server) => {
             content: entry.content,
             priority: entry.priority,
             npc: entry.npc,
+            origin: entry.origin ?? "writer",
+            autoUpdate: entry.autoUpdate ?? false,
+            wholeWord: entry.wholeWord ?? false,
             enabled: entry.enabled,
             alwaysActive: entry.alwaysActive,
           }
@@ -138,7 +144,7 @@ const writeInput = z.object({
     .array(z.string())
     .optional()
     .describe(
-      'Trigger words. Replaces the whole list. Matching is case-insensitive SUBSTRING, not whole-word: "she" fires inside "shelf" and "ashes", so short or common keys pull the entry into nearly every generation and crowd out the lore that matters. Prefer distinctive multi-character names and phrases.'
+      'Trigger words. Replaces the whole list. Without wholeWord, matching uses case-insensitive substrings: "she" fires inside "shelf" and "ashes", so short or common keys pull the entry into nearly every generation and crowd out the lore that matters. Prefer distinctive multi-character names and phrases.'
     ),
   content: z.string().optional(),
   priority: z.number().int().optional(),
@@ -148,6 +154,14 @@ const writeInput = z.object({
     .describe(
       "Opt this character into living-world memory. Defaults to false."
     ),
+  autoUpdate: z
+    .boolean()
+    .optional()
+    .describe("Allow automatic updates when this story uses Auto-cards."),
+  wholeWord: z
+    .boolean()
+    .optional()
+    .describe("Require word boundaries for keys. Defaults to false."),
   enabled: z.boolean().optional(),
   alwaysActive: z.boolean().optional(),
 })
@@ -155,6 +169,8 @@ const writeInput = z.object({
 const writeOutput = z.object({
   id: z.string(),
   name: z.string(),
+  autoUpdate: z.boolean(),
+  wholeWord: z.boolean(),
   created: z.boolean().describe("False when an existing entry was updated."),
   changed: z.array(z.string()).describe("Fields this call actually moved."),
 })
@@ -166,6 +182,8 @@ const CREATE_FIELDS = [
   "content",
   "priority",
   "npc",
+  "autoUpdate",
+  "wholeWord",
   "enabled",
   "alwaysActive",
 ] as const
@@ -181,7 +199,7 @@ export const registerLoreWrite: RegisterTool = (server) => {
     {
       title: "Write lore entry",
       description:
-        "Create or update one lorebook entry. Omit id to create, give id to update — only the fields you pass change. An entry enters context when one of its keys appears as a substring of the recent story text (or when alwaysActive is set), and an entry already in context is itself scanned for other entries' keys, up to 3 levels deep — so lore can pull in lore. Use context_breakdown to see which entries actually fired for a passage and which lost the budget. Synced to open browsers; not undoable in the app.",
+        "Create or update one lorebook entry. Omit id to create, give id to update — only the fields you pass change. Editing an automatic card’s name, category, keys or content makes it writer-owned and preserves it across undo. Set autoUpdate to false to stop further revisions.",
       inputSchema: writeInput,
       outputSchema: writeOutput,
       annotations: {
@@ -247,12 +265,24 @@ export const registerLoreWrite: RegisterTool = (server) => {
             changed.push("alwaysActive")
           }
 
+          for (const field of ["autoUpdate", "wholeWord"] as const) {
+            if (
+              args[field] !== undefined &&
+              args[field] !== (existing[field] ?? false)
+            ) {
+              patch[field] = args[field]
+              changed.push(field)
+            }
+          }
+
+          let saved = existing
           if (changed.length > 0) {
             const result = await updateLorebookEntry(
               { id: args.id, patch },
               NO_ORIGIN
             )
             if (!result.ok) throw new ToolInputError(result.error)
+            saved = result.data.record
           }
 
           return structured(
@@ -262,6 +292,8 @@ export const registerLoreWrite: RegisterTool = (server) => {
             {
               id: args.id,
               name: patch.name ?? existing.name,
+              autoUpdate: saved.autoUpdate ?? false,
+              wholeWord: saved.wholeWord ?? false,
               created: false,
               changed,
             }
@@ -291,6 +323,8 @@ export const registerLoreWrite: RegisterTool = (server) => {
             content: args.content ?? "",
             priority: args.priority ?? 50,
             npc: args.npc ?? false,
+            autoUpdate: args.autoUpdate ?? false,
+            wholeWord: args.wholeWord ?? false,
             enabled: args.enabled ?? true,
             alwaysActive: args.alwaysActive ?? false,
           },
@@ -307,6 +341,8 @@ export const registerLoreWrite: RegisterTool = (server) => {
         return structured(`created "${name}"`, {
           id: result.data.record.id,
           name,
+          autoUpdate: result.data.record.autoUpdate ?? false,
+          wholeWord: result.data.record.wholeWord ?? false,
           created: true,
           changed: ["name", ...set],
         })

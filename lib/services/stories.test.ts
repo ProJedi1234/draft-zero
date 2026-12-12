@@ -359,6 +359,12 @@ describe("setStoryTintAuto", () => {
 })
 
 describe("duplicateStory", () => {
+  function noCardHistory() {
+    db.next([])
+    db.next([])
+    db.next([])
+  }
+
   const entry = {
     id: "e1",
     storyId: STORY,
@@ -392,6 +398,7 @@ describe("duplicateStory", () => {
     db.next([row({ featuresJson })])
     db.next([entry])
     db.next([lore])
+    noCardHistory()
     db.next([worldPatch, { ...worldPatch, id: "p2", entryId: "gone" }])
     db.next([row({ id: COPY, title: "The Long Road (copy)" })])
     db.next([])
@@ -408,18 +415,21 @@ describe("duplicateStory", () => {
       "select",
       "select",
       "select",
+      "select",
+      "select",
+      "select",
       "insert",
       "insert",
       "insert",
       "insert",
     ])
-    expect(db.argsOf(4, "values")?.[0]).toMatchObject({
+    expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       id: COPY,
       title: "The Long Road (copy)",
       featuresJson,
       undoCursor: 0,
     })
-    const [copied] = db.argsOf(5, "values")?.[0] as Record<string, unknown>[]
+    const [copied] = db.argsOf(8, "values")?.[0] as Record<string, unknown>[]
     expect(copied).toMatchObject({
       storyId: COPY,
       position: 0,
@@ -429,13 +439,13 @@ describe("duplicateStory", () => {
       inputText: "open the door",
     })
     expect(copied.variantGroupId).toBe(copied.id)
-    const [copiedLore] = db.argsOf(6, "values")?.[0] as Record<
+    const [copiedLore] = db.argsOf(9, "values")?.[0] as Record<
       string,
       unknown
     >[]
     expect(copiedLore).toMatchObject({ storyId: COPY, name: "Vell", npc: true })
     expect(copiedLore.id).not.toBe("l1")
-    const patches = db.argsOf(7, "values")?.[0] as Record<string, unknown>[]
+    const patches = db.argsOf(10, "values")?.[0] as Record<string, unknown>[]
     expect(patches).toHaveLength(1)
     expect(patches[0]).toMatchObject({
       storyId: COPY,
@@ -454,6 +464,7 @@ describe("duplicateStory", () => {
     db.next([row()])
     db.next([entry])
     db.next([lore])
+    noCardHistory()
     db.next([row({ id: COPY })])
     db.next([])
     db.next([])
@@ -466,6 +477,9 @@ describe("duplicateStory", () => {
       "select",
       "select",
       "select",
+      "select",
+      "select",
+      "select",
       "insert",
       "insert",
       "insert",
@@ -474,6 +488,7 @@ describe("duplicateStory", () => {
 
   test("the full scope is the default and reads every live passage", async () => {
     db.next([row()])
+    noCardHistory()
     db.next([])
     db.next([])
     db.next([])
@@ -493,6 +508,7 @@ describe("duplicateStory", () => {
 
   test("a given title names the copy, trimmed", async () => {
     db.next([row()])
+    noCardHistory()
     db.next([])
     db.next([])
     db.next([])
@@ -501,7 +517,7 @@ describe("duplicateStory", () => {
       { id: STORY, copyId: COPY, title: "  Road Not Taken " },
       CTX
     )
-    expect(db.argsOf(4, "values")?.[0]).toMatchObject({
+    expect(db.argsOf(7, "values")?.[0]).toMatchObject({
       title: "Road Not Taken",
     })
   })
@@ -521,6 +537,7 @@ describe("duplicateStory", () => {
 
   test("an empty story copies only its row", async () => {
     db.next([row()])
+    noCardHistory()
     db.next([])
     db.next([])
     db.next([])
@@ -531,12 +548,16 @@ describe("duplicateStory", () => {
       "select",
       "select",
       "select",
+      "select",
+      "select",
+      "select",
       "insert",
     ])
   })
 
   test("a retried copy id confirms the first attempt, silently", async () => {
     db.next([row()])
+    noCardHistory()
     db.next([])
     db.next([])
     db.next([])
@@ -578,6 +599,7 @@ describe("duplicateStory", () => {
 
   test("an empty copy insert fails", async () => {
     db.next([row()])
+    noCardHistory()
     db.next([])
     db.next([])
     db.next([])
@@ -840,14 +862,26 @@ describe("setStoryImageModel", () => {
 })
 
 test("story features persist as JSON, return in the record and ride the sync bus", async () => {
-  const features = { world: { enabled: true, pacing: "Travel takes days." } }
+  const current = {
+    world: { enabled: true, pacing: "" },
+    cards: { enabled: true, instructions: "Track locations." },
+  }
+  const features = {
+    ...current,
+    world: { ...current.world, pacing: "Travel takes days." },
+  }
+  db.next([row({ featuresJson: JSON.stringify(current) })])
   db.next([row({ featuresJson: JSON.stringify(features) })])
   const result = await stories.updateStoryMeta(
-    { id: STORY, patch: { features } },
+    {
+      id: STORY,
+      patch: { features: { world: { pacing: "Travel takes days." } } },
+    },
     CTX
   )
   expect(result.ok && result.data.record.features).toEqual(features)
-  expect(db.argsOf(0, "set")?.[0]).toMatchObject({
+  expect(db.argsOf(0, "for")).toEqual(["update"])
+  expect(db.argsOf(1, "set")?.[0]).toMatchObject({
     featuresJson: JSON.stringify(features),
   })
   expect(bus.events[0]).toMatchObject({ data: { features } })

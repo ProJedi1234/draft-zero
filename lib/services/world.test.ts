@@ -32,7 +32,7 @@ afterEach(() => {
 function script(entries: unknown[] = []) {
   db.next([{ id: STORY }])
   db.next(entries)
-  db.next([NPC])
+  db.next([{ card: NPC }])
   db.next([])
 }
 const set = { type: "set-clock" as const, minutes: 30 }

@@ -237,7 +237,14 @@ describe("importAiDungeonBackup", () => {
 describe("importStoryCardsIntoStory", () => {
   test("skips names the story holds and announces an uncovered lore change", async () => {
     db.next([{ id: STORY }])
-    db.next([{ name: "  decsos " }])
+    db.next([
+      {
+        card: { id: "first", name: "  decsos ", keysJson: "[]" },
+      },
+      {
+        card: { id: "hidden", name: "Vell", keysJson: "[]", origin: "auto" },
+      },
+    ])
     const result = await importer.importStoryCardsIntoStory(
       { storyId: STORY, json: cardsText() },
       CTX

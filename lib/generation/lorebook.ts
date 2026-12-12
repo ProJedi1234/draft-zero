@@ -105,7 +105,22 @@ export function firstMatchingKey(
   for (const key of entry.keys) {
     const needle = key.trim().toLowerCase()
     if (needle === "") continue
-    if (haystack.includes(needle)) return key
+    if (!haystack.includes(needle)) continue
+    if (
+      !entry.wholeWord ||
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(
+        needle
+      )
+    )
+      return key
+    const literal = needle.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&")
+    if (
+      new RegExp(
+        "(?<![\\p{L}\\p{M}\\p{N}])" + literal + "(?![\\p{L}\\p{M}\\p{N}])",
+        "u"
+      ).test(haystack)
+    )
+      return key
   }
   return null
 }
