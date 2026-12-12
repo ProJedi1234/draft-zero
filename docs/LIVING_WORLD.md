@@ -48,10 +48,10 @@ Both scopes keep feature flags, pacing rules and NPC opt-ins.
 ## World pass
 
 - **When.** In `finishRun` next to `scheduleSummary`, only when a passage landed and `features.world.enabled`. Same contract as `summarize.ts` and `atmosphere.ts`: floated, never awaited, never throws into generation, and the next turn is the retry.
-- **Queue.** Per-story requests run serially in manuscript order. Each drain also catches up at most four earlier live generated passages without world patches, oldest first. Recheck liveness and existing patches before each request.
-- **Failure.** A failed pass stops the drain, so later passages are never computed on a gap. The next turn retries it first. Three failures in a row stop the story's passes until the summarizer settings change or the server restarts.
+- **Queue.** The automatic card step runs before Living world in the shared per-story queue. World requests run serially in manuscript order. Each drain also catches up at most four earlier live generated passages without world patches, oldest first. Recheck liveness and existing patches before each request.
+- **Failure.** A failed world pass stops the world step for that drain, so later world passages are never computed on a gap. Automatic card requests continue independently. The next turn retries it first. Three failures in a row stop the story's passes until the summarizer settings change or the server restarts.
 - **Model.** The summarizer's resolved model and key. Ledger kind `"world"`, a server-only `GenerationRequestKind`.
-- **Present NPCs.** Opted-in, enabled character entries whose keys appear in the passage or in the player's turn that prompted it. Matching works the same way as lore triggers.
+- **Present NPCs.** Opted-in, enabled character entries whose keys appear in the passage or in the player's turn that prompted it. Cards are folded through the passage, including cards it introduced. Matching follows lore triggers. The world pass takes at most eight NPCs, highest priority first, with ties broken by ascending entry ID.
 - **Input.** Pacing rules, current clock, the player's turn, the new passage, and for each present NPC its card content, mind, and most recent memories.
 - **Output.** One JSON object, validated with zod:
   - `minutesElapsed`: integer, at least 0, following the pacing rules

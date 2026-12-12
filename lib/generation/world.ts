@@ -1,5 +1,7 @@
 import "server-only"
 
+import { parseJsonResponse } from "@/lib/generation/json-response"
+
 import { eq } from "drizzle-orm"
 
 import { getDb } from "@/lib/db/client"
@@ -22,9 +24,14 @@ import type { Story } from "@/lib/types"
 import { parseStoryFeatures } from "@/lib/world/features"
 import { foldWorld, isNpc, worldPrefix } from "@/lib/world/fold"
 
+export const WORLD_NPCS_MAX = 8
+
 export interface WorldIo {
   getStory(storyId: string): Promise<Story | null>
-  load(storyId: string): ReturnType<typeof readWorldData>
+  load(
+    storyId: string,
+    throughPosition?: number
+  ): ReturnType<typeof readWorldData>
   settings: SummaryIo["settings"]
   apiKey: SummaryIo["apiKey"]
   complete: SummaryIo["complete"]
@@ -41,8 +48,8 @@ export interface WorldIo {
 
 export const liveWorldIo: WorldIo = {
   getStory: getStoryFull,
-  async load(storyId) {
-    return readWorldData(await getDb(), storyId)
+  async load(storyId, throughPosition) {
+    return readWorldData(await getDb(), storyId, throughPosition)
   },
   settings: getAppSettings,
   apiKey: resolveKeyForModel,
@@ -94,88 +101,92 @@ export const liveWorldIo: WorldIo = {
 
 const globalWorld = globalThis as unknown as {
   __draftZeroWorld?: {
-    queues: Map<string, Set<string>>
     failures: Map<string, number>
     tripped: Set<string>
   }
 }
 const registry = (globalWorld.__draftZeroWorld ??= {
-  queues: new Map(),
   failures: new Map(),
   tripped: new Set(),
 })
 
-export function scheduleWorld(storyId: string, entryId: string): void {
-  void runWorldForStory(storyId, entryId).catch((error) =>
-    console.error("[world] escaped", error)
-  )
+export interface WorldWork {
+  pending: Set<string>
+  attempted: Set<string>
+  retried: Set<string>
+  catchUpRemaining: number
 }
 
-export async function runWorldForStory(
+export async function runWorldStep(
   storyId: string,
-  entryId: string,
-  io: WorldIo = liveWorldIo
+  work: WorldWork,
+  requested: ReadonlySet<string>,
+  io: WorldIo
 ): Promise<void> {
-  if (registry.tripped.has(storyId)) return
-  const running = registry.queues.get(storyId)
-  if (running) {
-    running.add(entryId)
-    return
-  }
-  const pending = new Set([entryId])
-  registry.queues.set(storyId, pending)
-  const attempted = new Set<string>()
-  const retried = new Set<string>()
-  // Reserve room for the requested passage without backfilling a whole old story.
-  let catchUpRemaining = 4
   try {
-    while (pending.size > 0 && !registry.tripped.has(storyId)) {
-      const requested = new Set(pending)
-      const story = await io.getStory(storyId)
-      if (!story?.features.world?.enabled) break
-      const data = await io.load(storyId)
-      const generated = new Set(
-        story.entries.filter((e) => e.source === "generated").map((e) => e.id)
+    if (registry.tripped.has(storyId)) {
+      work.pending.clear()
+      return
+    }
+    const story = await io.getStory(storyId)
+    if (!story?.features.world?.enabled) {
+      for (const id of requested) work.pending.delete(id)
+      return
+    }
+    const data = await io.load(storyId)
+    const generated = new Set(
+      story.entries
+        .filter((entry) => entry.source === "generated")
+        .map((entry) => entry.id)
+    )
+    const patched = new Set(
+      data.patches
+        .filter((patch) => patch.source === "world")
+        .map((patch) => patch.entryId)
+    )
+    const candidates = data.entries
+      .filter(
+        (entry) =>
+          entry.isActive &&
+          entry.deletedAt === null &&
+          generated.has(entry.id) &&
+          !patched.has(entry.id)
       )
-      const patched = new Set(
-        data.patches.filter((p) => p.source === "world").map((p) => p.entryId)
-      )
-      const candidates = data.entries
-        .filter(
-          (e) =>
-            e.isActive &&
-            e.deletedAt === null &&
-            generated.has(e.id) &&
-            !patched.has(e.id)
-        )
-        .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
-      for (const id of requested)
-        if (!candidates.some((e) => e.id === id)) pending.delete(id)
-      const target = candidates.find((e) => requested.has(e.id))
-      if (!target) continue
-      const earlier =
-        catchUpRemaining > 0
-          ? candidates.find(
-              (e) => e.position < target.position && !attempted.has(e.id)
-            )
-          : undefined
-      const next = earlier ?? target
-      if (earlier) catchUpRemaining--
-      pending.delete(next.id)
-      attempted.add(next.id)
-      const outcome = await worldOnce(story, data, next.id, io)
-      // Later passages would be computed on a gap; the next turn retries.
-      if (outcome === "failed") break
-      if (outcome === "stale" && !retried.has(next.id)) {
-        retried.add(next.id)
-        pending.add(next.id)
-      }
+      .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+    const available = new Set(candidates.map((entry) => entry.id))
+    for (const id of requested) if (!available.has(id)) work.pending.delete(id)
+    const target = candidates.find((entry) => requested.has(entry.id))
+    if (!target) return
+    const earlier =
+      work.catchUpRemaining > 0
+        ? candidates.find(
+            (entry) =>
+              entry.position < target.position && !work.attempted.has(entry.id)
+          )
+        : undefined
+    const next = earlier ?? target
+    if (earlier) work.catchUpRemaining--
+    work.pending.delete(next.id)
+    work.attempted.add(next.id)
+    const prefix = data.entries.some(
+      (entry) =>
+        entry.position > next.position &&
+        entry.isActive &&
+        entry.deletedAt === null
+    )
+      ? await io.load(storyId, next.position)
+      : data
+    const outcome = await worldOnce(story, prefix, next.id, io)
+    // Later passages would be computed on a gap; the next turn retries.
+    if (outcome === "failed") work.pending.clear()
+    if (outcome === "stale" && !work.retried.has(next.id)) {
+      work.retried.add(next.id)
+      work.pending.add(next.id)
     }
   } catch (error) {
     console.error("[world]", mapOpenRouterError(error).message)
     noteFailure(storyId)
-  } finally {
-    registry.queues.delete(storyId)
+    work.pending.clear()
   }
 }
 
@@ -189,7 +200,14 @@ async function worldOnce(
   const passageIndex = story.entries.findIndex(
     (entry) => entry.id === entryId && entry.source === "generated"
   )
-  if (passageIndex === -1) return
+  if (
+    passageIndex === -1 ||
+    !data.entries.some(
+      (entry) =>
+        entry.id === entryId && entry.isActive && entry.deletedAt === null
+    )
+  )
+    return
   if (
     data.patches.some(
       (patch) => patch.entryId === entryId && patch.source === "world"
@@ -199,15 +217,14 @@ async function worldOnce(
   const passage = story.entries[passageIndex]
   const previous = story.entries[passageIndex - 1]
   const playerTurn = previous?.source === "user" ? previous.text : ""
-  const present = data.lore.filter(
-    (entry) =>
-      isNpc(entry) &&
-      entry.enabled &&
-      firstMatchingKey(
-        entry,
-        `${playerTurn}\n${passage.text}`.toLowerCase()
-      ) !== null
-  )
+  const text = `${playerTurn}\n${passage.text}`.toLowerCase()
+  const present = data.lore
+    .filter(
+      (entry) =>
+        isNpc(entry) && entry.enabled && firstMatchingKey(entry, text) !== null
+    )
+    .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+    .slice(0, WORLD_NPCS_MAX)
   // Only the prefix belongs in this passage's input if another turn landed meanwhile.
   const prefix = worldPrefix(
     data.entries,
@@ -260,7 +277,7 @@ async function worldOnce(
       key,
       signal: abort.signal,
     })
-    const answer = worldPassOutput.parse(JSON.parse(result.text))
+    const answer = worldPassOutput.parse(parseJsonResponse(result.text))
     const ids = new Set(present.map((entry) => entry.id))
     const uniqueIds = new Set(answer.npcs.map((npc) => npc.loreEntryId))
     if (
@@ -319,12 +336,6 @@ function noteFailure(storyId: string): void {
 
 /** Settings changed, so earlier strikes were against a different model. */
 export function clearWorldBreaker(): void {
-  registry.failures.clear()
-  registry.tripped.clear()
-}
-
-export function resetWorldState(): void {
-  registry.queues.clear()
   registry.failures.clear()
   registry.tripped.clear()
 }

@@ -79,6 +79,7 @@ export type BusEvent =
    * it retried for free every turn, after it nothing will happen at all.
    */
   | { kind: "summary-stopped"; storyId: string }
+  | { kind: "cards-stopped"; storyId: string }
   /**
    * The composer's unsent state moved — text and armed mode together. The
    * other payload-carrying event beside `atmosphere`, and for the same

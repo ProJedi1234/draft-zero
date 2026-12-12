@@ -83,6 +83,17 @@ export function commitLorebookUpsert(
   origin: string | null
 ): void {
   revalidatePath("/", "layout")
+  publishLorebookUpsert(record, origin)
+}
+
+export function publishCardsStopped(storyId: string): void {
+  publishBus({ kind: "cards-stopped", storyId })
+}
+
+export function publishLorebookUpsert(
+  record: LorebookEntryRecord,
+  origin: string | null = null
+): void {
   publishBus({
     kind: "entity",
     op: "upsert",

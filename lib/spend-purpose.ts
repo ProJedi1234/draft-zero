@@ -17,6 +17,7 @@ export const SPEND_PART_BY_KIND: Record<GenerationRequestKind, SpendPart> = {
   illustrate: "image",
   "illustrate-prompt": "image-prompt",
   world: "world",
+  cards: "cards",
   summarize: "recap",
   atmosphere: "atmosphere",
 }
@@ -27,6 +28,7 @@ export const SPEND_PURPOSE_BY_PART: Record<SpendPart, SpendPurpose> = {
   image: "pictures",
   "image-prompt": "pictures",
   world: "memory",
+  cards: "memory",
   recap: "memory",
   atmosphere: "atmosphere",
 }
@@ -45,6 +47,7 @@ export const SPEND_PARTS: readonly SpendPart[] = [
   "image",
   "image-prompt",
   "world",
+  "cards",
   "recap",
   "atmosphere",
 ]
@@ -62,6 +65,7 @@ export const SPEND_PART_LABELS: Record<SpendPart, string> = {
   image: "Images",
   "image-prompt": "Image prompts",
   world: "World",
+  cards: "Auto-cards",
   recap: "Recap",
   atmosphere: "Atmosphere",
 }
