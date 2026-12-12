@@ -2,16 +2,18 @@ import "server-only"
 
 import { and, asc, eq, isNull, lt, ne } from "drizzle-orm"
 
+import { ATMOSPHERE_STATE_OWNER } from "@/lib/db/atmosphere"
 import type { DrizzleTx } from "@/lib/db/client"
 import { engineStateEffects, storyEntries } from "@/lib/db/schema"
 import { decodeOps, type OwnedStateOp } from "./ops"
 
-export function readLiveEffects(
+export async function readLiveEffects(
   tx: DrizzleTx,
   storyId: string,
-  beforePosition?: number
+  beforePosition?: number,
+  includeAtmosphere = false
 ) {
-  return tx
+  const rows = await tx
     .select({
       runId: engineStateEffects.runId,
       entryId: engineStateEffects.entryId,
@@ -38,6 +40,15 @@ export function readLiveEffects(
       )
     )
     .orderBy(asc(storyEntries.position))
+  return includeAtmosphere
+    ? rows
+    : rows.filter(
+        (row) =>
+          !row.opsJson.includes(ATMOSPHERE_STATE_OWNER) ||
+          decodeOps(row.opsJson).some(
+            (op) => op.moduleId !== ATMOSPHERE_STATE_OWNER
+          )
+      )
 }
 
 export async function copyEngineState(
@@ -54,7 +65,7 @@ export async function copyEngineState(
     entityCopies: ReadonlyMap<string, { id: string; incarnation: string }>
   }
 ) {
-  const effects = await readLiveEffects(tx, sourceId)
+  const effects = await readLiveEffects(tx, sourceId, undefined, true)
   const rows = effects.flatMap((effect) => {
     const entryId = entryIds.get(effect.entryId)
     if (entryId === undefined) return []

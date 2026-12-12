@@ -54,6 +54,7 @@ export interface OpenModuleRuntimeInput {
 export type FinishStatus = "completed" | "stopped" | "failed"
 
 export interface FinishOutcome {
+  minutesElapsed?: number
   status: FinishStatus
   passage?: string
   /** Cancels finish hooks early, such as on shutdown. Each also has its own deadline. */
@@ -86,6 +87,7 @@ export interface ModuleRuntime {
   finish(outcome: FinishOutcome): Promise<void>
   /** Whether the staged state may be committed with the passage. */
   readiness(): { ready: true } | { ready: false; reason: string }
+  usedWorldTime(): boolean
   diagnostics(): readonly RuntimeDiagnostic[]
 }
 
@@ -129,6 +131,7 @@ export function openModuleRuntime(
   let afterWritePending = false
   // Required delivery and its effects settle together at the outer invocation.
   const pendingDeliveries = new Set<EngineStateTransaction>()
+  let usedWorldTime = false
   let hookRuns = 0
   let events = 0
 
@@ -444,7 +447,8 @@ export function openModuleRuntime(
     event: Exclude<HookEvent, "module.event">,
     extra: {
       passage?: string
-      payload?: unknown
+      payload?: { status: FinishStatus }
+      minutesElapsed?: number
       signal?: AbortSignal
       discard?: boolean
     }
@@ -478,12 +482,19 @@ export function openModuleRuntime(
       hookRuns++
       const deadline = deadlineSignal(limits.hookTimeoutMs, outer)
       const tx = input.state.begin()
+      const hasClock =
+        extra.minutesElapsed !== undefined &&
+        !input.signal.aborted &&
+        hook.permissions.includes("world.read")
+      const payload = hasClock
+        ? { ...extra.payload, minutesElapsed: extra.minutesElapsed }
+        : extra.payload
       try {
         const result = await race(
           invoke(
             hookInvocation(hook, HOOK_STAGES[event], deadline.signal, {
               passage: extra.passage,
-              event: { name: event, payload: extra.payload },
+              event: { name: event, payload },
             }),
             tx,
             0
@@ -496,6 +507,7 @@ export function openModuleRuntime(
         if (!extra.discard && !input.signal.aborted) {
           const committed = tx.commit()
           if (!committed.ok) throw new BuiltinRefusal(committed.error)
+          if (hasClock) usedWorldTime = true
         }
         pendingDeliveries.delete(tx)
         if (hook.directs && result.trim())
@@ -584,6 +596,10 @@ export function openModuleRuntime(
           await lifecycle("turn.finish", {
             passage: outcome.passage,
             payload: { status: outcome.status },
+            minutesElapsed:
+              outcome.status === "completed"
+                ? outcome.minutesElapsed
+                : undefined,
             signal: outcome.signal ?? new AbortController().signal,
             discard: outcome.status === "stopped" || input.signal.aborted,
           })
@@ -610,6 +626,7 @@ export function openModuleRuntime(
         return { ready: false, reason: "A required event was not delivered." }
       return { ready: true }
     },
+    usedWorldTime: () => usedWorldTime,
     diagnostics: () => [...diagnostics],
   }
 }

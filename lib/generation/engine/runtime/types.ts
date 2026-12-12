@@ -5,7 +5,7 @@ import type { StateCell } from "../state/overlay"
 
 /** The permissions the shipped builtins implement. Anything else is denied. */
 export const DEFAULT_MODULE_GRANTS: readonly ModulePermission[] = Object.freeze(
-  ["state.read", "state.write", "events.emit", "narration.direct"]
+  ["state.read", "state.write", "events.emit", "narration.direct", "world.read"]
 )
 
 export interface ModuleRuntimeLimits {

@@ -141,6 +141,10 @@ export interface AtmosphereIo {
     tint: { hue: number; strength: number }
   ): Promise<boolean>
   announceChanged(storyId: string): void
+  acceptChoice?(
+    story: Story,
+    choice: TintChoice
+  ): Promise<"kept" | "painted" | null>
   /**
    * Where this check is, for the sparkle in the inspector and the chip in the
    * header. Every check that announces "checking" announces exactly one
@@ -262,6 +266,8 @@ const globalForAtmosphere = globalThis as unknown as {
   __draftZeroAtmosphere?: {
     /** Stories with a check in flight — one at a time, the whole concurrency rule. */
     inFlight: Set<string>
+    anchored: Set<string>
+    pending: Map<string, AtmosphereIo>
     /** Consecutive failures per story; cleared by any success. */
     failures: Map<string, number>
     /** Stories that have given up until the process restarts. */
@@ -280,11 +286,15 @@ const globalForAtmosphere = globalThis as unknown as {
 
 const registry = (globalForAtmosphere.__draftZeroAtmosphere ??= {
   inFlight: new Set(),
+  anchored: new Set(),
+  pending: new Map(),
   failures: new Map(),
   tripped: new Set(),
   checkedAt: new Map(),
 })
 registry.inFlight ??= new Set()
+registry.pending ??= new Map()
+registry.anchored ??= new Set()
 registry.failures ??= new Map()
 registry.tripped ??= new Set()
 registry.checkedAt ??= new Map()
@@ -314,12 +324,15 @@ export async function runAtmosphereForStory(
   storyId: string,
   io: AtmosphereIo = liveIo
 ): Promise<void> {
-  if (registry.tripped.has(storyId)) return
-  // Not a queue. A second check for the same story is dropped rather than
-  // deferred: both would read almost the same tail and the later one would
-  // win by arriving later, which is not a tiebreak anybody chose.
-  if (registry.inFlight.has(storyId)) return
+  if (atmosphereIsStopped(storyId)) return
+  if (registry.inFlight.has(storyId)) {
+    // Anchored fallback can only write to the current passage. Keep the latest one.
+    if (io.acceptChoice || registry.anchored.has(storyId))
+      registry.pending.set(storyId, io)
+    return
+  }
   registry.inFlight.add(storyId)
+  if (io.acceptChoice) registry.anchored.add(storyId)
   try {
     await checkOnce(storyId, io)
   } catch (err) {
@@ -328,8 +341,22 @@ export async function runAtmosphereForStory(
     // checkOnce may have already announced "checking" before whatever threw.
     noteFailure(storyId, io, "The atmosphere check didn't finish.")
   } finally {
+    registry.anchored.delete(storyId)
     registry.inFlight.delete(storyId)
+    const next = registry.pending.get(storyId)
+    if (next) {
+      registry.pending.delete(storyId)
+      await runAtmosphereForStory(storyId, next)
+    }
   }
+}
+
+export function atmosphereIsStopped(storyId: string): boolean {
+  return registry.tripped.has(storyId)
+}
+
+export function clearAtmosphereFailureStreak(storyId: string): void {
+  registry.failures.delete(storyId)
 }
 
 async function checkOnce(storyId: string, io: AtmosphereIo): Promise<void> {
@@ -340,7 +367,11 @@ async function checkOnce(storyId: string, io: AtmosphereIo): Promise<void> {
   // now one of the settings. Costs a single-row indexed read on turns that
   // decline, against a generation that just cost seconds and cents.
   const { atmosphere } = await io.settings()
-  if (!shouldCheck(story, atmosphere.passagesBetweenChecks)) return
+  if (
+    !story.tintAuto ||
+    (!io.acceptChoice && !shouldCheck(story, atmosphere.passagesBetweenChecks))
+  )
+    return
 
   // Which engine answers is the writer's choice, and it decides the model as
   // well as the route. Each engine keeps its own model column: modelId holds a
@@ -426,13 +457,18 @@ async function checkOnce(storyId: string, io: AtmosphereIo): Promise<void> {
     // A model naming the colour the story is already wearing means keep, and
     // writing it would push a change event at every open device to tell them
     // nothing changed.
-    let painted = false
-    if (choice !== "keep" && choice.id !== currentTintId(story)) {
-      painted = await io.writeTint(storyId, {
+    let phase: "kept" | "painted" | null = "kept"
+    if (io.acceptChoice) {
+      phase = await io.acceptChoice(story, choice)
+    } else if (choice !== "keep" && choice.id !== currentTintId(story)) {
+      const painted = await io.writeTint(storyId, {
         hue: choice.hue,
         strength: choice.strength,
       })
-      if (painted) io.announceChanged(storyId)
+      if (painted) {
+        phase = "painted"
+        io.announceChanged(storyId)
+      }
     }
     await io.settle(callId, {
       status: "ok",
@@ -443,9 +479,9 @@ async function checkOnce(storyId: string, io: AtmosphereIo): Promise<void> {
     // was "has this story moved", and "no" is an answer — re-asking it every
     // turn until it says yes is how a hysteresis gate turns into a per-turn
     // call with extra steps.
-    registry.checkedAt.set(storyId, passageCount(story))
-    registry.failures.delete(storyId)
-    io.announcePhase(storyId, painted ? "painted" : "kept", null)
+    if (!io.acceptChoice) registry.checkedAt.set(storyId, passageCount(story))
+    if (phase) clearAtmosphereFailureStreak(storyId)
+    io.announcePhase(storyId, phase ?? "kept", null)
   } catch (err) {
     // A refusal and a fault settle the row identically: both are billed at zero
     // and both leave the story wearing what it was wearing.
@@ -774,6 +810,8 @@ export function clearAtmosphereBreaker(): void {
 
 /** Test seam: forget every story's failure history and watermark. */
 export function resetAtmosphereState(): void {
+  registry.anchored.clear()
+  registry.pending.clear()
   registry.inFlight.clear()
   registry.failures.clear()
   registry.tripped.clear()

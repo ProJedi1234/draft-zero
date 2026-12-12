@@ -99,7 +99,7 @@ export function buildScanSources(story: {
 
 /** The first key of `entry` present in `haystack`, or null. */
 export function firstMatchingKey(
-  entry: LorebookEntry,
+  entry: Pick<LorebookEntry, "keys" | "wholeWord">,
   haystack: string
 ): string | null {
   for (const key of entry.keys) {

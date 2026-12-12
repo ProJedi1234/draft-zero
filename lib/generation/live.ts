@@ -23,6 +23,11 @@ import { scheduleAtmosphere } from "@/lib/generation/atmosphere"
 import { recordCallStarted, settleCall } from "@/lib/generation/calls"
 import { resolveKeyForModel } from "@/lib/generation/key"
 import { createAgentRound } from "@/lib/generation/engine/provider"
+import {
+  prepareFirstPartyTurn,
+  type FirstPartyTurn,
+} from "@/lib/generation/engine/first-party"
+import { characterLookup } from "@/lib/generation/engine/first-party/characters"
 import { engineLimits } from "@/lib/generation/engine/limits"
 import {
   openEngineStateRun,
@@ -72,6 +77,7 @@ import type {
 } from "@/lib/sync/types"
 import {
   zdrGroupForModel,
+  type LorebookEntry,
   type EntryGeneration,
   type GenerationRequestKind,
   type GenerationSettings,
@@ -132,6 +138,7 @@ export interface LiveRun {
    * abort is the same as a Stop, but the settle path must not persist into a
    * manuscript that no longer exists — and must not call that an error.
    */
+  settling: boolean
   discarded: boolean
   readonly upstream: AbortController
   readonly listeners: Set<RunListener>
@@ -318,6 +325,7 @@ export interface LaunchOpts {
   agent?: {
     settings: GenerationSettings
     storyTitle: string
+    lorebookEntries?: readonly LorebookEntry[]
     modules: ModuleResolution
   }
   settings: GenerationSettings
@@ -351,6 +359,7 @@ export function launchRun(opts: LaunchOpts): { runId: string } | null {
     reasoningChars: 0,
     usage: null,
     end: null,
+    settling: false,
     discarded: false,
     upstream: new AbortController(),
     listeners: new Set(),
@@ -399,7 +408,10 @@ export function stopRun(
   const token = startToken ?? null
   const active = live.active.get(storyId)
   if (active) {
-    if (runId != null ? active.runId === runId : active.turnId === token) {
+    if (
+      !active.settling &&
+      (runId != null ? active.runId === runId : active.turnId === token)
+    ) {
       active.upstream.abort()
     }
     return
@@ -483,6 +495,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   let error: string | null = null
   let state: EngineStateRun | undefined
   let runtime: ModuleRuntime | undefined
+  let firstParty: FirstPartyTurn | undefined
   let publish = true
   const spend = opts.agent ? createTurnSpend() : undefined
   const trace = opts.agent
@@ -548,6 +561,22 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         signal,
       })
       await runtime.start()
+      const builtins = await prepareFirstPartyTurn(
+        run.storyId,
+        run.runId,
+        run.variantGroupId
+      )
+      firstParty = builtins
+      const moduleRuntime = runtime
+      const lookup = runtime.modules.length
+        ? [characterLookup(run.storyId, opts.agent.lorebookEntries ?? [])]
+        : []
+      const activeTools = () => [
+        ...moduleRuntime.tools(),
+        ...lookup,
+        ...builtins.tools,
+      ]
+      const writeWithHooks = runtime.write(write)
       const maxCost = process.env.STORY_AGENT_MAX_COST_USD?.trim()
       const limits = engineLimits({
         maxCostUsd: maxCost ? Number(maxCost) : null,
@@ -555,9 +584,11 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       await runEngineTurn({
         messages: engineMessages(opts.context, {
           maxPromptChars: limits.maxPromptChars,
-          skillIndex: runtime.index(),
+          skillIndex: [runtime.index(), builtins.instructions]
+            .filter(Boolean)
+            .join("\n\n"),
         }),
-        tools: trace ? trace.tools(runtime.tools) : runtime.tools,
+        tools: trace ? trace.tools(activeTools) : activeTools,
         signal,
         round: createAgentRound({
           storyId: run.storyId,
@@ -566,10 +597,16 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
           limits,
           spend,
           requestKind: run.requestKind,
-          settings: opts.agent.settings,
+          settings: builtins.requiresZdr
+            ? { ...opts.agent.settings, zdr: true }
+            : opts.agent.settings,
           subjectGroupId: run.variantGroupId ?? run.runId,
         }),
-        write: runtime.write(write),
+        write: async (direction) => {
+          const passage = await writeWithHooks(direction)
+          builtins.afterWrite()
+          return passage
+        },
       })
     } else {
       await write()
@@ -585,6 +622,8 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
     }
     error ??= "Generation failed. Try again."
   } finally {
+    // Once provider work ends, settlement owns the final status and its effects.
+    run.settling = true
     if (runtime) {
       try {
         await runtime.finish({
@@ -594,6 +633,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
               ? "completed"
               : "failed",
           passage: run.text || undefined,
+          minutesElapsed: firstParty?.minutesElapsed(run.text),
         })
         const readiness = runtime.readiness()
         if (!readiness.ready) throw new RequiredOperationError(readiness.reason)
@@ -624,7 +664,9 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       error,
       opts.agent ? run.runId : undefined,
       state?.commit,
-      publish
+      publish,
+      firstParty,
+      runtime?.usedWorldTime()
     )
     trace?.finish({
       status: run.end?.status ?? settled,
@@ -818,7 +860,9 @@ async function finishRun(
   errorMessage: string | null,
   generatedEntryId?: string,
   commitEffects?: EngineStateRun["commit"],
-  publish = true
+  publish = true,
+  firstParty?: FirstPartyTurn,
+  clockUsed = false
 ): Promise<void> {
   let entryId: string | null = null
   let persistError: string | null = null
@@ -844,7 +888,19 @@ async function finishRun(
         generation,
         callId: run.callId,
         entryId: generatedEntryId,
-        commitEffects,
+        commitEffects:
+          commitEffects &&
+          (async (tx, anchor) => {
+            const result = await commitEffects(tx, anchor)
+            if (result === "committed")
+              await firstParty?.commit(
+                tx,
+                { entryId: anchor.entryId, passage: trimmed },
+                status === "ok",
+                clockUsed
+              )
+            return result
+          }),
       })
       if (persisted.ok) {
         entryId = persisted.data.entry.id
@@ -915,9 +971,12 @@ async function finishRun(
   // long as it was — so neither the window nor the mood can have moved, and the
   // answer is already known without reading anything.
   if (!run.discarded && entryId !== null) {
-    schedulePostTurn(run.storyId, entryId)
+    if (!firstParty || firstParty.published().scheduleCardsWorld)
+      schedulePostTurn(run.storyId, entryId)
     scheduleSummary(run.storyId)
-    scheduleAtmosphere(run.storyId)
+    if (!firstParty) scheduleAtmosphere(run.storyId)
+  } else {
+    firstParty?.discarded()
   }
 
   const timer = setTimeout(() => live.lingering.delete(run.runId), LINGER_MS)

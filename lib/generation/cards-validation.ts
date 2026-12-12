@@ -15,7 +15,7 @@ import type { LorebookEntry } from "@/lib/types"
 
 type CardsRequest = NonNullable<ReturnType<typeof buildCardsRequest>>
 
-interface CardChange {
+export interface CardChange {
   op: CardOp
   entryId: string
   name: string

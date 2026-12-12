@@ -1324,3 +1324,90 @@ test("object-valued conditions compare content across property orders", async ()
   await call(runtime, "bank__pay", { value: { b: 2, a: 1 } })
   expect(await runtime.write(async () => "prose")()).toBe("prose")
 })
+
+test("finish only exposes the authoritative elapsed minutes within the hook's grants", async () => {
+  const read = ["world.read"] as const
+  for (const scenario of [
+    {
+      script: true,
+      hook: true,
+      grant: true,
+      status: "completed",
+      exposed: true,
+    },
+    {
+      script: false,
+      hook: true,
+      grant: true,
+      status: "completed",
+      exposed: false,
+    },
+    {
+      script: true,
+      hook: false,
+      grant: true,
+      status: "completed",
+      exposed: false,
+    },
+    {
+      script: true,
+      hook: true,
+      grant: false,
+      status: "completed",
+      exposed: false,
+    },
+    { script: true, hook: true, grant: true, status: "failed", exposed: false },
+    {
+      script: true,
+      hook: true,
+      grant: true,
+      status: "stopped",
+      exposed: false,
+    },
+  ] as const) {
+    const seen: unknown[] = []
+    const { runtime } = setup(
+      [
+        mod("watch", {
+          permissions: [...read],
+          resources: [
+            { path: "clock.js", mediaType: "text/plain", content: "clock" },
+          ],
+          scripts: [
+            {
+              id: "clock",
+              entry: "clock.js",
+              runtime: "javascript",
+              permissions: scenario.script ? [...read] : [],
+            },
+          ],
+          hooks: [
+            {
+              id: "clock",
+              event: "turn.finish",
+              target: { kind: "script", script: "clock" },
+              permissions: scenario.hook ? [...read] : [],
+            },
+          ],
+        }),
+      ],
+      {
+        grants: scenario.grant ? undefined : [],
+        scripts: {
+          async run({ event }) {
+            seen.push(event?.payload)
+            return { result: "ok" }
+          },
+        },
+      }
+    )
+    await runtime.finish({ status: scenario.status, minutesElapsed: 0 })
+    expect(seen).toEqual([
+      {
+        status: scenario.status,
+        ...(scenario.exposed ? { minutesElapsed: 0 } : {}),
+      },
+    ])
+    expect(runtime.usedWorldTime()).toBe(scenario.exposed)
+  }
+})

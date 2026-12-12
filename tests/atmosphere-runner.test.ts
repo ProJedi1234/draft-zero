@@ -400,6 +400,60 @@ describe("what it does with the answer", () => {
     expect(settled[0]!.status).toBe("ok")
   })
 
+  test("an anchored fallback handles keep and repaint at the same passage count", async () => {
+    currentStory = tinted()
+    await run()
+    const acceptChoice = mock(async () => null)
+    const fallback = { ...io, acceptChoice }
+    for (const text of ["keep", "lagoon"]) {
+      completeImpl = async () => ({ text, generationId: null, usage: null })
+      await runAtmosphereForStory("story-1", fallback)
+    }
+    expect(acceptChoice).toHaveBeenNthCalledWith(1, currentStory, "keep")
+    expect(acceptChoice).toHaveBeenNthCalledWith(2, currentStory, {
+      id: "lagoon",
+      hue: 200,
+      strength: 0.85,
+    })
+    expect(written).toEqual([])
+    expect(phases.slice(-4).map(({ phase }) => phase)).toEqual([
+      "checking",
+      "kept",
+      "checking",
+      "kept",
+    ])
+  })
+
+  test.each(["anchored", "legacy"])(
+    "a %s handoff arriving during a stale check runs after it",
+    async (mode) => {
+      currentStory = tinted()
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      completeImpl = async () => {
+        entered.resolve()
+        await release.promise
+        return { text: "lagoon", generationId: null, usage: null }
+      }
+      const first = mock(async () => null)
+      const second = mock(async () => "kept" as const)
+      const running = runAtmosphereForStory("story-1", {
+        ...io,
+        acceptChoice: first,
+      })
+      await entered.promise
+      await runAtmosphereForStory(
+        "story-1",
+        mode === "legacy" ? io : { ...io, acceptChoice: second }
+      )
+      release.resolve()
+      await running
+      expect(first).toHaveBeenCalledTimes(1)
+      expect(second).toHaveBeenCalledTimes(mode === "legacy" ? 0 : 1)
+      expect(written).toHaveLength(mode === "legacy" ? 1 : 0)
+    }
+  )
+
   test("naming the colour the story already wears is treated as keep", async () => {
     currentStory = tinted()
     completeImpl = async () => ({

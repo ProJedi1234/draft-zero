@@ -202,13 +202,14 @@ describe("DELETE /api/stories/:storyId", () => {
 
 describe("PATCH /api/stories/:storyId/tint", () => {
   test("clamps and writes the tint", async () => {
+    db.next([ROW])
     db.next([{ ...ROW, tintHue: 10 }])
     const res = await tint.PATCH(
       request("PATCH", { hue: 370, strength: -1 }),
       params
     )
     expect(res.status).toBe(200)
-    expect(db.argsOf(0, "set")?.[0]).toMatchObject({
+    expect(db.argsOf(1, "set")?.[0]).toMatchObject({
       tintHue: 10,
       tintStrength: 0,
     })
@@ -223,6 +224,7 @@ describe("PATCH /api/stories/:storyId/tint", () => {
 
 describe("PATCH /api/stories/:storyId/tint/auto", () => {
   test("moves only the flag", async () => {
+    db.next([ROW])
     db.next([{ ...ROW, tintAuto: false }])
     const res = await tintAuto.PATCH(request("PATCH", { auto: false }), params)
     expect(res.status).toBe(200)
