@@ -12,6 +12,7 @@ import {
   getCachedPayload,
   fetchWorkspacePayload,
   putCachedPayload,
+  shouldWaitForWorkspace,
   WORKSPACE_CACHE_LIMIT,
 } from "@/lib/story/workspace-cache"
 import type { StoryWorkspacePayload } from "@/lib/story/workspace-payload"
@@ -119,6 +120,30 @@ test("refreshes during a workspace read share one fresh trailing read", async ()
     }
     expect(reads).toBe(2)
     expect(getCachedPayload("mary")?.story.updatedAt).toBe("new")
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test("generation waits for its own slow workspace read without starting another", async () => {
+  const original = globalThis.fetch
+  const response = Promise.withResolvers<Response>()
+  let reads = 0
+  globalThis.fetch = (async () => {
+    reads++
+    return response.promise
+  }) as unknown as typeof fetch
+  try {
+    expect(shouldWaitForWorkspace("mary", 6000, true)).toBe(true)
+    expect(shouldWaitForWorkspace("mary", 60_000, true)).toBe(false)
+    const pending = fetchWorkspacePayload("mary", "after-run")
+    expect(shouldWaitForWorkspace("mary", 6000, false)).toBe(true)
+    expect(shouldWaitForWorkspace("other", 6000, false)).toBe(false)
+    expect(shouldWaitForWorkspace("mary", 60_000, false)).toBe(false)
+    response.resolve(new Response(null, { status: 503 }))
+    await pending
+    expect(shouldWaitForWorkspace("mary", 12000, false)).toBe(false)
+    expect(reads).toBe(1)
   } finally {
     globalThis.fetch = original
   }

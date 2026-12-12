@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner"
 
 import { deleteEntry, rewindToEntry } from "@/lib/actions/entries"
+import { trackManuscriptWrite } from "@/lib/story/manuscript-writes"
 import type { StoryEntry } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -95,7 +96,10 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
     const restore = onOptimisticRemove(entry.id, "passage")
     setConfirmOpen(false)
     startDeleting(async () => {
-      const res = await deleteEntry(storyId, entry.id)
+      const res = await trackManuscriptWrite(
+        storyId,
+        deleteEntry(storyId, entry.id)
+      )
       if (!res.ok) {
         restore()
         toast.error(res.error)
@@ -107,7 +111,10 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
     const restore = onOptimisticRemove(entry.id, "rewind")
     setRewindOpen(false)
     startRewinding(async () => {
-      const res = await rewindToEntry(storyId, entry.id)
+      const res = await trackManuscriptWrite(
+        storyId,
+        rewindToEntry(storyId, entry.id)
+      )
       if (!res.ok) {
         restore()
         toast.error(res.error)

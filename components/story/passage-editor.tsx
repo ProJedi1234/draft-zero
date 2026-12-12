@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import { useMarkdownShortcuts } from "@/hooks/use-markdown-shortcuts"
 import { updateActionEntry, updateEntryText } from "@/lib/actions/entries"
+import { trackManuscriptWrite } from "@/lib/story/manuscript-writes"
 import type { ActionKind, StoryEntry } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -153,10 +154,12 @@ export function PassageEditor({
       // updateEntryText clears action_kind and input_text, so saving from the
       // escape hatch is what actually demotes the row to ordinary prose — the
       // hand-fixed sentence survives and nothing is left to re-translate it.
-      const res =
+      const res = await trackManuscriptWrite(
+        storyId,
         action !== null && !editingProse
-          ? await updateActionEntry(storyId, entry.id, value, kind)
-          : await updateEntryText(storyId, entry.id, value)
+          ? updateActionEntry(storyId, entry.id, value, kind)
+          : updateEntryText(storyId, entry.id, value)
+      )
       if (!res.ok) {
         toast.error(res.error)
         return

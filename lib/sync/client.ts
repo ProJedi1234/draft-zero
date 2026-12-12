@@ -7,6 +7,9 @@
 // rule right (see readNdjsonLines). Closing either stream detaches a listener
 // and nothing else; only stopGeneration() aborts a model.
 
+import { ORIGIN_HEADER } from "@/lib/services/context"
+import type { StartGenerationInput } from "@/lib/services/generation.schema"
+import type { ServiceResult } from "@/lib/services/result"
 import {
   SYNC_PING_INTERVAL_MS,
   type ActiveRun,
@@ -47,6 +50,9 @@ const STALL_TIMEOUT_MS = SYNC_PING_INTERVAL_MS * 2.5
  * render because of it. Counted, not boolean: transitions overlap.
  */
 export const localRefresh = { pending: 0 }
+
+// The root sync listener owns the route transition that precedes a viewer's GET.
+export const syncRefresh = { pending: false }
 
 /**
  * The story workspace currently mounted, if any — where the app-wide sync
@@ -319,6 +325,45 @@ function parseLine<T>(line: string): T | null {
   } catch {
     return null
   }
+}
+
+// Keep generation controls off the router queue. A stalled refresh there
+// must not strand the next turn or prevent the writer from stopping it.
+export async function startGeneration(
+  storyId: string,
+  opts: Omit<StartGenerationInput, "storyId">
+): Promise<ServiceResult<{ runId: string; userEntryId: string | null }>> {
+  const response = await fetch(
+    `/api/stories/${encodeURIComponent(storyId)}/generation`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [ORIGIN_HEADER]: syncClientId,
+      },
+      body: JSON.stringify(opts),
+    }
+  )
+  return response.json()
+}
+
+export async function stopGeneration(
+  storyId: string,
+  runId?: string | null,
+  startTurnId?: string | null
+): Promise<void> {
+  const response = await fetch(
+    `/api/stories/${encodeURIComponent(storyId)}/generation`,
+    {
+      method: "DELETE",
+      headers: {
+        "content-type": "application/json",
+        [ORIGIN_HEADER]: syncClientId,
+      },
+      body: JSON.stringify({ runId, startTurnId }),
+    }
+  )
+  if (!response.ok) throw new Error(`stop failed (${response.status})`)
 }
 
 /**

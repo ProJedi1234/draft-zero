@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 
 import { selectVariantByOffset } from "@/lib/actions/history"
+import { trackManuscriptWrite } from "@/lib/story/manuscript-writes"
 import { THINKING_LEVEL_LABELS, type StoryEntry } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import {
@@ -41,7 +42,10 @@ export function VariantSwitcher({
   // take, so the server resolves the neighbour (see selectVariantByOffset).
   function switchBy(offset: number) {
     startSwitching(async () => {
-      const res = await selectVariantByOffset(storyId, entry.id, offset)
+      const res = await trackManuscriptWrite(
+        storyId,
+        selectVariantByOffset(storyId, entry.id, offset)
+      )
       // Silent on success: the prose changing is the confirmation, and a toast
       // per arrow press would be noise while comparing takes.
       if (!res.ok) toast.error(res.error)

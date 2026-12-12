@@ -49,6 +49,7 @@ import {
   openSyncChannel,
   runEndings,
   runHandoff,
+  syncRefresh,
 } from "@/lib/sync/client"
 
 /** Collapses a burst of change events (multi-row write) into one refetch. */
@@ -58,6 +59,14 @@ const RECONNECT_BACKOFF_MS = [1000, 2000, 5000]
 
 export function useStorySync(): void {
   const router = useRouter()
+  const [refreshing, startRefresh] = React.useTransition()
+
+  React.useEffect(() => {
+    syncRefresh.pending = refreshing
+    return () => {
+      syncRefresh.pending = false
+    }
+  }, [refreshing])
 
   React.useEffect(() => {
     let disposed = false
@@ -82,7 +91,7 @@ export function useStorySync(): void {
           refreshTimer = setTimeout(fire, REFRESH_DEBOUNCE_MS)
           return
         }
-        router.refresh()
+        startRefresh(() => router.refresh())
       }
       refreshTimer = setTimeout(fire, REFRESH_DEBOUNCE_MS)
     }
@@ -103,7 +112,7 @@ export function useStorySync(): void {
             // down are unrecoverable — one refresh is their sum, and the run
             // probe recovers any run-started that fell in the gap.
             if (everConnected) {
-              router.refresh()
+              startRefresh(() => router.refresh())
               runHandoff.current?.onReconnect()
             }
             // Every hello, first connect included: hello is the proof the
