@@ -269,6 +269,7 @@ export function useGeneration(
   // True when THIS device started the run it is attached to. Passive mirrors
   // skip the settle refresh — the bus `change` from finishRun is theirs.
   const originRef = React.useRef(false)
+  const settleRefreshStarted = React.useRef(false)
   // A run-started that arrived while attach() had to refuse (mid-settle, probe
   // in flight). Drained by reset(), so the handoff is deferred, never dropped.
   const pendingAttachRef = React.useRef<string | null>(null)
@@ -348,9 +349,7 @@ export function useGeneration(
     releaseSlot()
   }, [releaseSlot])
 
-  /** Refreshes the tree if a player turn is still only on disk. */
-  const syncIfOwed = React.useCallback(() => {
-    if (!syncRef.current) return
+  const refreshTree = React.useCallback(() => {
     syncRef.current = false
     startTransition(async () => {
       // Gated so a bus change landing mid-refresh doesn't refresh again.
@@ -358,8 +357,7 @@ export function useGeneration(
       try {
         await syncStoryTree()
       } catch {
-        // The echo is already gone or about to be; a failed refresh is not
-        // worth a toast on top of whatever else went wrong.
+        // A failed read leaves the settle timeout to unlock the composer.
       } finally {
         localRefresh.pending -= 1
       }
@@ -392,10 +390,10 @@ export function useGeneration(
       const unowned = unownedTextRef.current
       unownedTextRef.current = null
       if (unowned !== null) optionsRef.current.onRestoreDraft?.(unowned)
-      syncIfOwed()
+      if (syncRef.current) refreshTree()
       reset()
     },
-    [reset, syncIfOwed]
+    [refreshTree, reset]
   )
 
   /**
@@ -431,27 +429,15 @@ export function useGeneration(
       // the bus instead: finishRun touched the story before this frame was
       // sent, so its refresh is already scheduled, and refreshing here too
       // would fan N devices' redundant round-trips out across every run end.
-      if (originRef.current || syncRef.current) {
-        syncRef.current = false
-        startTransition(async () => {
-          localRefresh.pending += 1
-          try {
-            await syncStoryTree()
-          } catch {
-            // The settle timeout is the backstop; a lost refresh cannot lock
-            // the composer for good.
-          } finally {
-            localRefresh.pending -= 1
-          }
-        })
-      }
+      settleRefreshStarted.current = originRef.current || syncRef.current
+      if (settleRefreshStarted.current) refreshTree()
 
       // Exactly the two endings the server reconciles — a stop and a mid-stream
       // failure. A call that finished told us its cost on the way past, and its
       // figures are already in the tree the refresh above delivers.
       if (end.status !== "ok") scheduleCostRefresh()
     },
-    [scheduleCostRefresh]
+    [refreshTree, scheduleCostRefresh]
   )
 
   // Settling ends when everything this turn is waiting on has arrived. Nothing
@@ -475,9 +461,20 @@ export function useGeneration(
       reset()
       return
     }
-    const timer = setTimeout(reset, SETTLE_TIMEOUT_MS)
+    // A large story can take longer than the backstop to arrive.
+    if (isPending) return
+    const timer = setTimeout(() => {
+      // Mirrors can't observe the bus refresh. Give a missing row one
+      // tracked read before treating it as lost.
+      if (!settleRefreshStarted.current) {
+        settleRefreshStarted.current = true
+        refreshTree()
+        return
+      }
+      reset()
+    }, SETTLE_TIMEOUT_MS)
     return () => clearTimeout(timer)
-  }, [reset, settled, status])
+  }, [isPending, refreshTree, reset, settled, status])
 
   /**
    * Consumes one subscribe stream. Returns "ended" when the terminal frame
