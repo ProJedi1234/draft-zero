@@ -7,6 +7,7 @@ import "server-only"
 import { OpenRouterCore } from "@openrouter/sdk/core.js"
 import { chatSend } from "@openrouter/sdk/funcs/chatSend.js"
 import { EventStream } from "@openrouter/sdk/lib/event-streams.js"
+import type { ChatUsage } from "@openrouter/sdk/models"
 import { OpenRouterError } from "@openrouter/sdk/models/errors"
 
 import {
@@ -135,6 +136,21 @@ export function providerParam(
   }
 }
 
+export function openRouterUsage(usage: ChatUsage): GenerationUsage {
+  return {
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    reasoningTokens: usage.completionTokensDetails?.reasoningTokens ?? 0,
+    costUsd: usage.cost ?? null,
+    cachedPromptTokens: usage.promptTokensDetails?.cachedTokens ?? null,
+    upstreamPromptCostUsd:
+      usage.costDetails?.upstreamInferencePromptCost ?? null,
+    upstreamCompletionCostUsd:
+      usage.costDetails?.upstreamInferenceCompletionsCost ?? null,
+    isByok: usage.isByok ?? null,
+  }
+}
+
 /**
  * The user turn as content parts, with cache breakpoints on the stable ones.
  *
@@ -250,20 +266,7 @@ export async function completeOnce(opts: {
     text,
     truncated: choice?.finishReason === "length",
     generationId: result.id ?? null,
-    usage: usage
-      ? {
-          promptTokens: usage.promptTokens,
-          completionTokens: usage.completionTokens,
-          reasoningTokens: usage.completionTokensDetails?.reasoningTokens ?? 0,
-          costUsd: usage.cost ?? null,
-          cachedPromptTokens: usage.promptTokensDetails?.cachedTokens ?? null,
-          upstreamPromptCostUsd:
-            usage.costDetails?.upstreamInferencePromptCost ?? null,
-          upstreamCompletionCostUsd:
-            usage.costDetails?.upstreamInferenceCompletionsCost ?? null,
-          isByok: usage.isByok ?? null,
-        }
-      : null,
+    usage: usage ? openRouterUsage(usage) : null,
   }
 }
 
@@ -413,23 +416,7 @@ export async function* streamCompletion(opts: {
     // stays null when absent — an unpriced call is a fact worth recording, and a
     // zero would sum silently into a total the writer checks against a balance.
     if (chunk.usage) {
-      yield {
-        type: "usage",
-        usage: {
-          promptTokens: chunk.usage.promptTokens,
-          completionTokens: chunk.usage.completionTokens,
-          reasoningTokens:
-            chunk.usage.completionTokensDetails?.reasoningTokens ?? 0,
-          costUsd: chunk.usage.cost ?? null,
-          cachedPromptTokens:
-            chunk.usage.promptTokensDetails?.cachedTokens ?? null,
-          upstreamPromptCostUsd:
-            chunk.usage.costDetails?.upstreamInferencePromptCost ?? null,
-          upstreamCompletionCostUsd:
-            chunk.usage.costDetails?.upstreamInferenceCompletionsCost ?? null,
-          isByok: chunk.usage.isByok ?? null,
-        },
-      }
+      yield { type: "usage", usage: openRouterUsage(chunk.usage) }
     }
   }
 }
