@@ -3,7 +3,10 @@ import { expect, mock, spyOn, test } from "bun:test"
 import { DEFAULT_GENERATION_SETTINGS } from "@/lib/mock-data"
 import type { ModelEndpoint, OpenRouterModel } from "@/lib/types"
 
+import { agentSettings } from "./context"
+import { EngineLimitError } from "./limits"
 import type { AgentCall, AgentMessage, AgentTool } from "./types"
+import { createTurnSpend } from "./usage"
 
 mock.module("server-only", () => ({}))
 
@@ -208,12 +211,24 @@ test("OpenRouter assembles parallel call deltas and bills each round", async () 
   expect(firstRequest.headers.get("authorization")).toBe("Bearer fixture-key")
   expect(await firstRequest.json()).toMatchObject({
     model: settings.modelId,
-    messages: first.messages,
+    messages: [
+      first.messages[0],
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "Tell me a story.",
+            cache_control: { type: "ephemeral" },
+          },
+        ],
+      },
+    ],
     tools,
     stream: true,
     provider: { only: [endpoint.tag], allow_fallbacks: false, zdr: true },
     reasoning: { effort: "medium" },
-    session_id: options.runId,
+    session_id: options.storyId,
     seed: options.seed,
     max_completion_tokens: options.maxTokens,
     temperature: settings.temperature,
@@ -228,8 +243,19 @@ test("OpenRouter assembles parallel call deltas and bills each round", async () 
       reasoning_details: [detail],
     },
     { role: "tool", tool_call_id: "call-a", content: "The town of Ember." },
-    { role: "tool", tool_call_id: "call-b", content: "The town of Ember." },
+    {
+      role: "tool",
+      tool_call_id: "call-b",
+      content: [
+        {
+          type: "text",
+          text: "The town of Ember.",
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+    },
   ])
+  expect(second.messages[1]).toEqual(first.messages[1])
   const [started, next] = io.open.mock.calls.map(([call]) => call)
   expect(started).toMatchObject({
     storyId: options.storyId,
@@ -479,4 +505,227 @@ test("a missing key or cancellation during catalog lookup never starts a round",
   expect(io.fetch).not.toHaveBeenCalled()
   expect(io.open).not.toHaveBeenCalled()
   expect(io.settle).not.toHaveBeenCalled()
+})
+
+test("cache breakpoints mark stable context and the rolling transcript tail", async () => {
+  const io = mockIO()
+  io.fetch.mockImplementation(async () =>
+    completion("gen-cache", choice({ content: "Ready." }, "stop"))
+  )
+  const head = "[Memory]\nKeeper.\n\n"
+  const manuscript = "[Story]\nOld prose.\n\n"
+  const tail = "[Author's note: Eerie.]\n\nNew prose."
+  const messages: AgentMessage[] = [
+    { role: "system", content: "Direct the turn." },
+    {
+      role: "user",
+      content: head + manuscript + tail,
+      cacheBreaks: [head.length, head.length + manuscript.length],
+    },
+  ]
+  const unsorted: AgentTool[] = [
+    { ...tools[0], function: { ...tools[0].function, name: "z_tool" } },
+    tools[0],
+  ]
+  const round = createAgentRound(options, io)
+  const signal = new AbortController().signal
+  await round({ messages, tools: unsorted, signal })
+  const calls: AgentCall[] = [
+    { id: "call-1", name: "find_lore", arguments: '{"query":"keeper"}' },
+  ]
+  await round({ messages: withResults(messages, null, calls), tools, signal })
+
+  const [first, second] = await Promise.all(
+    io.fetch.mock.calls.map(([request]) => (request as Request).json())
+  )
+  const marked = (text: string) => ({
+    type: "text",
+    text,
+    cache_control: { type: "ephemeral" },
+  })
+  expect(first.messages).toEqual([
+    { role: "system", content: "Direct the turn." },
+    {
+      role: "user",
+      content: [marked(head), marked(manuscript), marked(tail)],
+    },
+  ])
+  expect(first.tools.map((tool: AgentTool) => tool.function.name)).toEqual([
+    "find_lore",
+    "z_tool",
+  ])
+  // The next round reuses the stable breaks and moves the rolling one forward.
+  expect(second.messages[1].content).toEqual([
+    marked(head),
+    marked(manuscript),
+    { type: "text", text: tail },
+  ])
+  expect(second.messages.at(-1).content).toEqual([marked("The town of Ember.")])
+  const breakpoints = JSON.stringify(second).match(/cache_control/g) ?? []
+  expect(breakpoints.length).toBeLessThanOrEqual(4)
+})
+
+test("Ollama receives plain strings without cache metadata", async () => {
+  const io = mockIO()
+  const local = { ...model, id: "ollama:fiction:local" }
+  io.localModels.mockResolvedValueOnce([local])
+  io.fetch.mockResolvedValueOnce(
+    Response.json({ done: true, message: { content: "Ready." } })
+  )
+  await createAgentRound(
+    { ...options, settings: { ...settings, modelId: local.id } },
+    io
+  )({
+    ...input(),
+    messages: [
+      { role: "system", content: "Direct." },
+      { role: "user", content: "Head. Tail.", cacheBreaks: [6] },
+    ],
+  })
+  const body = JSON.parse(io.fetch.mock.calls[0][1]?.body as string)
+  expect(body.messages).toEqual([
+    { role: "system", content: "Direct." },
+    { role: "user", content: "Head. Tail." },
+  ])
+})
+
+test("the provider sends tool feedback within the per-turn bound", async () => {
+  const io = mockIO()
+  io.fetch.mockResolvedValueOnce(
+    completion("gen-bounded", choice({ content: "Ready." }, "stop"))
+  )
+  const calls: AgentCall[] = [
+    { id: "call-1", name: "find_lore", arguments: "{}" },
+    { id: "call-2", name: "find_lore", arguments: "{}" },
+  ]
+  const messages = withResults(input().messages, null, calls)
+  await createAgentRound(
+    { ...options, limits: { maxFeedbackChars: 20 } },
+    io
+  )({ ...input(), messages })
+  const sent = (await (io.fetch.mock.calls[0][0] as Request).json()).messages
+  expect(sent[3]).toEqual({
+    role: "tool",
+    tool_call_id: "call-1",
+    content: "The town of Ember.",
+  })
+  expect(JSON.stringify(sent[4].content)).toContain("feedback limit")
+  expect(messages[4]).toMatchObject({ content: "The town of Ember." })
+})
+
+test("per-turn limits refuse a request before a ledger row or provider call", async () => {
+  const io = mockIO()
+  const timeout = spyOn(AbortSignal, "timeout")
+  try {
+    io.fetch.mockImplementation(async () =>
+      completion("gen-limit", choice({ content: "Ready." }, "stop"))
+    )
+    const round = createAgentRound(
+      {
+        ...options,
+        maxTokens: undefined,
+        limits: {
+          maxRequests: 2,
+          maxCompletionTokens: 77,
+          roundDeadlineMs: 5_000,
+        },
+      },
+      io
+    )
+    await round(input())
+    await round(input())
+    await expect(round(input())).rejects.toBeInstanceOf(EngineLimitError)
+    expect(io.fetch).toHaveBeenCalledTimes(2)
+    expect(io.open).toHaveBeenCalledTimes(2)
+    expect(timeout).toHaveBeenCalledWith(5_000)
+    const body = await (io.fetch.mock.calls[0][0] as Request).json()
+    expect(body.max_completion_tokens).toBe(77)
+  } finally {
+    timeout.mockRestore()
+  }
+})
+
+test("a cost cap stops further agent requests once priced spend reaches it", async () => {
+  const io = mockIO()
+  io.fetch.mockImplementation(async () =>
+    completion("gen-cost", choice({ content: "Ready." }, "stop"), {
+      choices: [],
+      usage: remoteUsage,
+    })
+  )
+  const spend = createTurnSpend()
+  const round = createAgentRound(
+    { ...options, spend, limits: { maxCostUsd: 0.003 } },
+    io
+  )
+  await round(input())
+  await round(input())
+  await expect(round(input())).rejects.toThrow("spending limit")
+  expect(io.fetch).toHaveBeenCalledTimes(2)
+  expect(spend.agentCostUsd()).toBeCloseTo(0.004)
+})
+
+test("each settled round reports cache reads and writes beside its ledger row", async () => {
+  const io = mockIO()
+  io.fetch.mockResolvedValueOnce(
+    completion("gen-usage", choice({ content: "Ready." }, "stop"), {
+      choices: [],
+      usage: {
+        ...remoteUsage,
+        prompt_tokens_details: { cached_tokens: 15, cache_write_tokens: 4 },
+      },
+    })
+  )
+  const spend = createTurnSpend()
+  await createAgentRound({ ...options, spend }, io)(input())
+  const callId = io.open.mock.calls[0][0].id
+  expect(spend.calls()).toEqual([
+    {
+      role: "agent",
+      callId,
+      modelId: settings.modelId,
+      status: "ok",
+      generationId: "gen-usage",
+      usage: expect.objectContaining({
+        cachedPromptTokens: 15,
+        costUsd: 0.002,
+      }),
+      cacheWriteTokens: 4,
+    },
+  ])
+  // The ledger row keeps its existing shape.
+  expect(Object.keys(io.settle.mock.calls[0][1]).sort()).toEqual([
+    "generationId",
+    "status",
+    "usage",
+  ])
+  expect(spend.summary().agent).toMatchObject({
+    requests: 1,
+    cacheReadTokens: 15,
+    cacheWriteTokens: 4,
+    costUsd: 0.002,
+  })
+})
+
+test("a separately routed agent model keeps the narrator's ZDR floor", async () => {
+  const io = mockIO()
+  const director = { ...model, id: "fiction/director" }
+  io.remoteModels.mockResolvedValueOnce([director])
+  io.fetch.mockResolvedValueOnce(
+    completion("gen-route", choice({ content: "Ready." }, "stop"))
+  )
+  await createAgentRound(
+    { ...options, settings: agentSettings(settings, director.id) },
+    io
+  )(input())
+  const body = await (io.fetch.mock.calls[0][0] as Request).json()
+  expect(body.model).toBe(director.id)
+  expect(body.provider).toEqual({ zdr: true })
+  expect(body.reasoning).toEqual({ effort: "none" })
+  expect(io.endpoints).not.toHaveBeenCalled()
+  expect(io.open.mock.calls[0][0]).toMatchObject({
+    modelId: director.id,
+    thinking: "off",
+    providerName: null,
+  })
 })

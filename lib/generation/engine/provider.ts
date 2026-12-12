@@ -37,7 +37,10 @@ import {
   type SettledCallStatus,
 } from "@/lib/types"
 
-import type { AgentCall, AgentMessage, AgentRound } from "./types"
+import { boundFeedback } from "./context"
+import { EngineLimitError, engineLimits, type EngineLimits } from "./limits"
+import type { AgentCall, AgentMessage, AgentRound, AgentTool } from "./types"
+import type { EngineCallRecord, TurnSpend } from "./usage"
 
 export interface AgentProviderOptions {
   storyId: string
@@ -47,7 +50,13 @@ export interface AgentProviderOptions {
   settings: GenerationSettings
   subjectGroupId?: string | null
   seed?: number
+  /** Overrides limits.maxCompletionTokens. */
   maxTokens?: number
+  limits?: Partial<EngineLimits>
+  /** Defaults to the story, so sticky routing keeps cached prefixes across turns. */
+  sessionId?: string
+  /** Receives every settled agent request; also feeds the per-turn cost cap. */
+  spend?: TurnSpend
 }
 
 const defaults = {
@@ -70,6 +79,7 @@ type ProviderResult = Awaited<ReturnType<AgentRound>> & { reasoning: Reasoning }
 interface Measurements {
   generationId: string | null
   usage: GenerationUsage | null
+  cacheWriteTokens: number | null
 }
 
 type Reasoning = {
@@ -99,18 +109,47 @@ const ollamaResponse = z.object({
   }),
 })
 
+const ephemeral = { type: "ephemeral" } as const
+
+/** Splits text at the given offsets, marking each piece that ends a break. */
+function cacheParts(text: string, breaks: readonly number[], last: boolean) {
+  const cuts = [...new Set(breaks)].filter((at) => at > 0 && at < text.length)
+  const parts: {
+    type: "text"
+    text: string
+    cacheControl?: typeof ephemeral
+  }[] = []
+  let from = 0
+  for (const at of [...cuts.sort((a, b) => a - b), text.length]) {
+    const cached = at === text.length ? last || breaks.includes(at) : true
+    parts.push({
+      type: "text",
+      text: text.slice(from, at),
+      ...(cached ? { cacheControl: ephemeral } : {}),
+    })
+    from = at
+  }
+  return parts.some((part) => part.cacheControl) ? parts : text
+}
+
+// Explicit breaks mark stable story context across turns; the final message
+// carries a rolling break so the next round reads this one's whole prompt.
 function openRouterMessage(
   message: AgentMessage,
-  reasoning: Reasoning | undefined
+  reasoning: Reasoning | undefined,
+  last: boolean
 ): ChatMessages {
   if (message.role === "tool") {
     return {
       role: "tool",
       toolCallId: message.tool_call_id,
-      content: message.content,
+      content: last ? cacheParts(message.content, [], true) : message.content,
     }
   }
-  if (message.role !== "assistant") return message
+  if (message.role !== "assistant") {
+    const { cacheBreaks = [], ...plain } = message
+    return { ...plain, content: cacheParts(message.content, cacheBreaks, last) }
+  }
   return {
     role: "assistant",
     content: message.content,
@@ -131,7 +170,9 @@ function ollamaMessages(
       if (!name) throw new Error("Tool result has no matching assistant call.")
       return { role: "tool", content: message.content, tool_name: name }
     }
-    if (message.role !== "assistant") return message
+    if (message.role !== "assistant") {
+      return { role: message.role, content: message.content }
+    }
     return {
       role: "assistant",
       content: message.content ?? "",
@@ -203,7 +244,11 @@ async function callOpenRouter(
   const reasoning: Reasoning = { text: "" }
   for await (const chunk of result.value) {
     measurements.generationId ??= chunk.id || null
-    if (chunk.usage) measurements.usage = openRouterUsage(chunk.usage)
+    if (chunk.usage) {
+      measurements.usage = openRouterUsage(chunk.usage)
+      measurements.cacheWriteTokens =
+        chunk.usage.promptTokensDetails?.cacheWriteTokens ?? null
+    }
     signal.throwIfAborted()
     if (chunk.error) throw new Error("OpenRouter reported a provider error.")
     const choice = chunk.choices[0]
@@ -287,6 +332,9 @@ export function createAgentRound(
 ): AgentRound {
   const io = { ...defaults, ...overrides }
   const { settings } = options
+  const limits = engineLimits(options.limits)
+  const maxTokens = options.maxTokens ?? limits.maxCompletionTokens
+  let requests = 0
   const { modelId } = settings
   const local = isLocalModelId(modelId)
   const toolReasoning = new Map<string, Reasoning>()
@@ -296,7 +344,21 @@ export function createAgentRound(
   }
 
   return async ({ messages, tools, signal: turnSignal }: RoundInput) => {
-    const signal = AbortSignal.any([turnSignal, AbortSignal.timeout(90_000)])
+    turnSignal.throwIfAborted()
+    if (requests >= limits.maxRequests) {
+      throw new EngineLimitError("The turn used all of its agent requests.")
+    }
+    if (
+      limits.maxCostUsd !== null &&
+      options.spend &&
+      options.spend.agentCostUsd() >= limits.maxCostUsd
+    ) {
+      throw new EngineLimitError("The turn reached its agent spending limit.")
+    }
+    const signal = AbortSignal.any([
+      turnSignal,
+      AbortSignal.timeout(limits.roundDeadlineMs),
+    ])
     signal.throwIfAborted()
     const key = local ? "" : (io.key(modelId) ?? "")
     if (!local && !key) {
@@ -324,8 +386,18 @@ export function createAgentRound(
       settings.providerTag,
       settings.zdr
     )
-    const offered = tools.length ? tools : undefined
-    const measurements: Measurements = { generationId: null, usage: null }
+    // Tools precede messages in a cached prefix, so their order must not drift.
+    const offered: AgentTool[] | undefined = tools.length
+      ? [...tools].sort((left, right) =>
+          left.function.name < right.function.name ? -1 : 1
+        )
+      : undefined
+    const bounded = boundFeedback(messages, limits.maxFeedbackChars)
+    const measurements: Measurements = {
+      generationId: null,
+      usage: null,
+      cacheWriteTokens: null,
+    }
 
     // Prepare the complete request before opening a row for a provider attempt.
     const request = baseUrl
@@ -333,7 +405,7 @@ export function createAgentRound(
           baseUrl,
           body: JSON.stringify({
             model: ollamaModelName(modelId),
-            messages: ollamaMessages(messages, reasoningFor),
+            messages: ollamaMessages(bounded, reasoningFor),
             tools: offered,
             stream: false,
             think: ollamaThinkParam(model, settings.thinking),
@@ -344,15 +416,19 @@ export function createAgentRound(
               frequency_penalty: settings.frequencyPenalty,
               presence_penalty: settings.presencePenalty,
               seed: options.seed,
-              num_predict: options.maxTokens,
+              num_predict: maxTokens,
             },
           }),
         }
       : {
           chat: {
             model: modelId,
-            messages: messages.map((message) =>
-              openRouterMessage(message, reasoningFor(message))
+            messages: bounded.map((message, index) =>
+              openRouterMessage(
+                message,
+                reasoningFor(message),
+                index === bounded.length - 1
+              )
             ),
             tools: offered,
             temperature: settings.temperature,
@@ -361,14 +437,15 @@ export function createAgentRound(
             presencePenalty: settings.presencePenalty,
             reasoning: reasoningParam(model, settings.thinking),
             provider,
-            sessionId: options.runId,
+            sessionId: options.sessionId ?? options.storyId,
             seed: options.seed,
-            maxCompletionTokens: options.maxTokens,
+            maxCompletionTokens: maxTokens,
             stream: true,
           } satisfies ChatRequest,
         }
 
     signal.throwIfAborted()
+    requests++
     const callId = crypto.randomUUID()
     await io.open({
       id: callId,
@@ -407,8 +484,17 @@ export function createAgentRound(
       }
       throw error
     } finally {
-      const { generationId, usage } = measurements
-      await io.settle(callId, { status, ...measurements })
+      const { generationId, usage, cacheWriteTokens } = measurements
+      await io.settle(callId, { status, generationId, usage })
+      options.spend?.record({
+        role: "agent",
+        callId,
+        modelId,
+        status,
+        generationId,
+        usage,
+        cacheWriteTokens,
+      } satisfies EngineCallRecord)
       if (
         key &&
         generationId &&

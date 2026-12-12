@@ -14,7 +14,12 @@ export interface AgentTool {
 }
 
 export type AgentMessage =
-  | { role: "system" | "user"; content: string }
+  | {
+      role: "system" | "user"
+      content: string
+      /** Ascending offsets into `content` that end a stable, cacheable prefix. */
+      cacheBreaks?: number[]
+    }
   | {
       role: "assistant"
       content: string | null
