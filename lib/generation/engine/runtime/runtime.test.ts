@@ -1178,3 +1178,91 @@ test("a required event deadline blocks fallback and discards late state", async 
   await done.promise
   expect(story(state)).toEqual([])
 })
+
+test("an optional beforeWrite emitter cannot bypass a timed-out required subscriber", async () => {
+  const [shop, receiver] = emitter(true)
+  shop.manifest.hooks.push(
+    moduleManifest.parse({
+      ...shop.manifest,
+      hooks: [
+        hooked("turn.beforeWrite", "buy", {
+          permissions: ["events.emit"],
+          arguments: { price: 3 },
+        }),
+      ],
+    }).hooks[0]
+  )
+  const gate = Promise.withResolvers<void>()
+  const registry = new Map(DEFAULT_BUILTINS)
+  registry.set("state.adjust", {
+    ...registry.get("state.adjust")!,
+    execute: async () => {
+      await gate.promise
+      return "late"
+    },
+  })
+  const { runtime } = setup([shop, receiver], {
+    registry,
+    limits: { hookTimeoutMs: 5 },
+  })
+  let wrote = false
+  try {
+    await expect(
+      runtime.write(async () => {
+        wrote = true
+        return "prose"
+      })()
+    ).rejects.toBeInstanceOf(RequiredOperationError)
+    expect(wrote).toBe(false)
+  } finally {
+    gate.resolve()
+  }
+})
+
+test("a required subscription blocks publication when its event exceeds a limit", async () => {
+  for (const limits of [
+    { maxEvents: 0 },
+    { maxEventDepth: 0 },
+    { maxEventPayloadBytes: 1 },
+  ]) {
+    const { runtime } = setup(emitter(true), { limits })
+    await call(runtime, "skill_load", { skill: "shop" })
+    await expect(
+      call(runtime, "shop__buy", { price: 3 })
+    ).rejects.toBeInstanceOf(RequiredOperationError)
+    await runtime.finish({ status: "failed" })
+    expect(runtime.readiness().ready).toBe(false)
+  }
+})
+
+test("a legacy optional hook with omitted arguments leaves its module active", () => {
+  const { prepared } = setup([
+    bank({
+      hooks: [
+        hooked("turn.start", "earn", {
+          permissions: ["state.read", "state.write"],
+        }),
+      ],
+    }),
+  ])
+  expect(prepared.modules).toEqual(["bank"])
+  expect(prepared.issues).toMatchObject([
+    { kind: "invalid_config", part: { hook: "on-start" } },
+  ])
+})
+
+test("object-valued conditions compare content across property orders", async () => {
+  const installed = gated(true)
+  const schema = {
+    type: "object",
+    properties: { a: { type: "integer" }, b: { type: "integer" } },
+    additionalProperties: false,
+  }
+  installed.manifest.state[1].schema = schema
+  installed.manifest.tools[0].parameters.properties = { value: schema }
+  installed.manifest.tools[1].when!.equals = { a: 1, b: 2 }
+  const { runtime } = setup([installed])
+  await call(runtime, "skill_load", { skill: "bank" })
+  await call(runtime, "bank__pay", { value: { b: 2, a: 1 } })
+  expect(await runtime.write(async () => "prose")()).toBe("prose")
+})

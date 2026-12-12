@@ -369,10 +369,10 @@ export const moduleManifest = z
         const declared = manifest.tools.find((t) => t.name === target.tool)
         if (!declared)
           issue(`Tool ${target.tool} is not declared.`, ["hooks", i, "target"])
-        else {
+        else if (entry.arguments !== undefined) {
           const problem = argumentProblem(
             declared.parameters,
-            entry.arguments ?? {},
+            entry.arguments,
             "hook arguments"
           )
           if (problem)

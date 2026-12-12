@@ -294,6 +294,11 @@ function planHook(
         `Hook ${hook.id} targets tool ${name}, which is not bound.`,
       ],
     }
+  if (hook.arguments === undefined) {
+    const problem = argumentProblem(tool.tool.parameters, {}, "hook arguments")
+    if (problem)
+      return { issue: ["invalid_config", `Hook ${hook.id}: ${problem}.`] }
+  }
   if (hook.event !== "module.event") {
     const stage = HOOK_STAGES[hook.event]
     if (!tool.tool.stages.includes(stage))

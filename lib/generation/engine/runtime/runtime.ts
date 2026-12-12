@@ -10,6 +10,8 @@
 // A required hook that fails, cannot run, or never gets to run makes
 // `readiness()` refuse publication. Hooks that run before narration also throw
 // `RequiredOperationError`, so no prose streams.
+import { isDeepStrictEqual } from "node:util"
+
 import type { HookEvent, ModulePermission } from "../modules/manifest"
 import { createSkillCatalog, skillToolName } from "../skills/catalog"
 import { createSkillSession, type SkillSessionLimits } from "../skills/session"
@@ -145,6 +147,24 @@ export function openModuleRuntime(
     return text
   }
 
+  function subscribers(from: string, topic: string) {
+    return hooksFor("module.event").filter(
+      (hook) =>
+        hook.moduleId !== from &&
+        hook.hook.topic === topic &&
+        (hook.hook.from === undefined || hook.hook.from === from)
+    )
+  }
+
+  function checkRequired() {
+    if (requiredFailures.length)
+      throw new RequiredOperationError(requiredFailures[0])
+    if (pendingSubscribers)
+      throw new RequiredOperationError(
+        "A required event subscriber is still running."
+      )
+  }
+
   /** Why this tool may not run now, or null. Reads only through an authorized view. */
   function admission(
     planned: PlannedTool,
@@ -166,8 +186,7 @@ export function openModuleRuntime(
         )
       const holds =
         when.equals !== undefined
-          ? cell !== undefined &&
-            JSON.stringify(cell.value) === JSON.stringify(when.equals)
+          ? cell !== undefined && isDeepStrictEqual(cell.value, when.equals)
           : (when.present ?? true) === (cell !== undefined)
       if (!holds) return `${planned.tool.name} is not available right now.`
     }
@@ -200,18 +219,24 @@ export function openModuleRuntime(
     const emit = (topic: string, payload: unknown) => {
       if (!call.permissions.has("events.emit"))
         throw new BuiltinRefusal("This call may not emit events.")
-      if (depth + 1 > limits.maxEventDepth)
-        throw new BuiltinRefusal("Events cannot nest that deeply.")
-      if (events >= limits.maxEvents)
-        throw new BuiltinRefusal(
-          "Modules have emitted their events for this turn."
+      const refuse = (message: string): never => {
+        const required = subscribers(call.moduleId, topic).find(
+          (hook) => hook.hook.required
         )
+        if (required)
+          throw new RequiredOperationError(requiredFailed(required, message))
+        throw new BuiltinRefusal(message)
+      }
+      if (depth + 1 > limits.maxEventDepth)
+        refuse("Events cannot nest that deeply.")
+      if (events >= limits.maxEvents)
+        refuse("Modules have emitted their events for this turn.")
       const json = JSON.stringify(payload ?? null)
       if (
         json === undefined ||
         new TextEncoder().encode(json).length > limits.maxEventPayloadBytes
       )
-        throw new BuiltinRefusal("The event payload is too large.")
+        refuse("The event payload is too large.")
       events++
       outbox.push({ topic, from: call.moduleId, payload: JSON.parse(json) })
     }
@@ -295,10 +320,7 @@ export function openModuleRuntime(
     stage: EngineStage,
     signal: AbortSignal
   ) {
-    for (const hook of hooksFor("module.event")) {
-      const { topic, from } = hook.hook
-      if (hook.moduleId === event.from || topic !== event.topic) continue
-      if (from !== undefined && from !== event.from) continue
+    for (const hook of subscribers(event.from, event.topic)) {
       const failed = (message: string) => {
         if (hook.hook.required)
           throw new RequiredOperationError(requiredFailed(hook, message))
@@ -469,7 +491,7 @@ export function openModuleRuntime(
         deadline.signal.throwIfAborted()
         if (phase === "closed")
           throw new BuiltinRefusal("The turn has finished.")
-        if (!extra.discard) {
+        if (!extra.discard && !input.signal.aborted) {
           const committed = tx.commit()
           if (!committed.ok) throw new BuiltinRefusal(committed.error)
         }
@@ -534,13 +556,9 @@ export function openModuleRuntime(
       started = true
     },
     write: (write) => async (direction) => {
-      const unmet =
-        requiredFailures[0] ??
-        (pendingSubscribers
-          ? "A required event subscriber is still running."
-          : null)
-      if (unmet) throw new RequiredOperationError(unmet)
+      checkRequired()
       const directions = await lifecycle("turn.beforeWrite", {})
+      checkRequired()
       const combined =
         [direction, ...directions]
           .filter((part): part is string => Boolean(part))

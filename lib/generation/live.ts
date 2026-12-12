@@ -564,7 +564,6 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
     if (runtime) {
       try {
         await runtime.finish({
-          signal,
           status: signal.aborted
             ? "stopped"
             : status === "ok"

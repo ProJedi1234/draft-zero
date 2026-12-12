@@ -53,4 +53,4 @@ resolveStoryModules(storyId, tx?): Promise<{ active: ModuleManifest[]; issues: M
 
 ## Live turns
 
-The receipt transaction snapshots the resolved packages. The runtime binds them to server-owned handlers, state and a per-run skill session. Installation changes publish a story-scoped change after commit. Duplicating a story copies the installation records, including disabled modules. See [the turn contract](../../../../docs/STORY-ENGINE.md).
+The receipt transaction snapshots the resolved packages. The runtime binds them to server-owned handlers, state and a per-run skill session. Installation changes publish a story-scoped change after commit. Duplicating a story copies the installation records, including disabled modules. See [the turn contract](../../../../docs/STORY-ENGINE.md) and [the runtime](../runtime/README.md) for binding, permissions, and required hooks.

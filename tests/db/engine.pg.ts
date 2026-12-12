@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { eq } from "drizzle-orm"
 import { closeDb, getDb, migrateOnce } from "./harness"
+import { manifestFixture } from "@/lib/generation/engine/modules/fixtures"
 import { engineHost } from "../fixtures/engine-host"
 
+const { installModule } =
+  await import("@/lib/generation/engine/modules/service")
 const { attachRun, findRun } = await import("@/lib/generation/live")
 const { NO_ORIGIN } = await import("@/lib/services/context")
 const { createStory, updateStoryMeta } = await import("@/lib/services/stories")
@@ -64,6 +67,30 @@ for (const stop of [false, true]) {
         (await updateStoryMeta({ id: storyId, patch: { features } }, NO_ORIGIN))
           .ok
       ).toBe(true)
+      if (stop) {
+        const manifest = manifestFixture({
+          tools: [
+            {
+              name: "roll",
+              description: "Roll the closing die.",
+              stages: ["output"],
+              parameters: { type: "object", additionalProperties: false },
+              handler: { kind: "builtin", name: "dice.roll" },
+            },
+          ],
+          hooks: [
+            {
+              id: "close",
+              event: "turn.finish",
+              target: { kind: "tool", tool: "roll" },
+              required: true,
+            },
+          ],
+        })
+        expect((await installModule({ storyId, manifest }, NO_ORIGIN)).ok).toBe(
+          true
+        )
+      }
       const request = {
         storyId,
         kind: "do" as const,
