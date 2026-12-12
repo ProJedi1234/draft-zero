@@ -22,7 +22,7 @@ import type { RunWireEvent } from "@/lib/sync/types"
 const { installModule } =
   await import("@/lib/generation/engine/modules/service")
 const { NO_ORIGIN } = await import("@/lib/services/context")
-const { engineStateEffects, generationCalls, storyEntries } =
+const { engineStateEffects, generationCalls, storyEntries, worldPatches } =
   await import("@/lib/db/schema")
 
 const pack = (id: string) =>
@@ -358,8 +358,8 @@ async function ledger(storyId: string) {
     .where(eq(generationCalls.storyId, storyId))
 }
 
-/** Waits until no background world pass is running or starting. */
-async function quietWorld(storyId: string) {
+/** Waits for at least `count` background world passes, all finished and no more starting. */
+async function settledWorld(storyId: string, count: number) {
   const deadline = Date.now() + 15_000
   let last = -1
   let quietSince = Date.now()
@@ -370,19 +370,8 @@ async function quietWorld(storyId: string) {
     const busy = runs.some((row) => row.status === "streaming")
     if (busy || runs.length !== last) quietSince = Date.now()
     last = runs.length
-    if (Date.now() - quietSince > 750) return runs.length
+    if (runs.length >= count && Date.now() - quietSince > 500) return runs
     if (Date.now() > deadline) throw new Error("Background world never settled")
-    await Bun.sleep(50)
-  }
-}
-
-async function backgroundWorldRuns(storyId: string, count: number) {
-  const deadline = Date.now() + 8_000
-  for (;;) {
-    const runs = (await ledger(storyId)).filter(
-      (row) => row.requestKind === "world"
-    )
-    if (runs.length >= count || Date.now() > deadline) return runs
     await Bun.sleep(25)
   }
 }
@@ -396,9 +385,14 @@ const load = (...skills: string[]) =>
 const observe = (minutesElapsed: number, minuteOfDay?: number) => ({
   world: { minutesElapsed, minuteOfDay, npcs: [] },
 })
-const matchesOf = (result: string | undefined) =>
-  (JSON.parse(result ?? "{}") as { matches?: { id: string; name: string }[] })
-    .matches ?? []
+function matchesOf(result: string | undefined) {
+  const parsed = JSON.parse(result ?? "null") as {
+    matches?: { id: string; name: string }[]
+  } | null
+  if (!Array.isArray(parsed?.matches))
+    throw new Error(`character_lookup did not answer: ${result}`)
+  return parsed.matches
+}
 
 beforeAll(async () => {
   await migrateOnce()
@@ -566,41 +560,63 @@ test("the body follows the Living World clock and nothing else", async () => {
     modules: [physiology],
   })
   const hour = await turn(id, { observe: observe(60) })
-  expect(hour.end).toMatchObject({ status: "ok" })
+  expect(hour.end).toMatchObject({ status: "ok", entryId: hour.runId })
   expect(await clock(id)).toBe(540)
   const afterHour = { hunger: 24, thirst: 26, fatigue: 14, warmth: 50 }
   expect(await cell(id, "body")).toEqual(afterHour)
   expect(await writes(id, "body")).toBe(1)
 
-  // Zero minutes is a valid advance that moves nothing.
-  const still = await turn(id, { observe: observe(0) })
-  expect(still.end).toMatchObject({ status: "ok", entryId: still.runId })
+  // Retry recalculates from the state before its slot: the hour is replaced, not added to.
+  const retried = await turn(id, { observe: observe(30), retry: hour.runId })
+  expect(retried.end).toMatchObject({ status: "ok", entryId: retried.runId })
+  const db = await getDb()
+  const takes = await db
+    .select()
+    .from(storyEntries)
+    .where(eq(storyEntries.variantGroupId, hour.runId))
+  expect(takes.map((t) => [t.id, t.isActive]).sort()).toEqual(
+    [
+      [hour.runId, false],
+      [retried.runId, true],
+    ].sort()
+  )
+  expect(await clock(id)).toBe(510)
+  const afterHalf = { hunger: 22, thirst: 23, fatigue: 12, warmth: 50 }
+  expect(await cell(id, "body")).toEqual(afterHalf)
+  await api(`${storyPath(id)}/undo`, {})
   expect(await clock(id)).toBe(540)
   expect(await cell(id, "body")).toEqual(afterHour)
-  expect(await writes(id, "body")).toBe(1)
-
-  // Retry recalculates from the state before its slot: one advance, not two.
-  const retried = await turn(id, { observe: observe(30), retry: still.runId })
-  expect(retried.end).toMatchObject({ status: "ok", entryId: retried.runId })
-  expect(await clock(id)).toBe(570)
-  const afterRetry = { hunger: 26, thirst: 29, fatigue: 16, warmth: 50 }
-  expect(await cell(id, "body")).toEqual(afterRetry)
-  await api(`${storyPath(id)}/undo`, {})
-  expect(await cell(id, "body")).toEqual(afterHour)
   await api(`${storyPath(id)}/redo`, {})
-  expect(await cell(id, "body")).toEqual(afterRetry)
+  expect(await clock(id)).toBe(510)
+  expect(await cell(id, "body")).toEqual(afterHalf)
 
-  // Stop publishes the partial passage but never ticks the body.
+  // Zero minutes is an accepted advance that moves nothing.
+  const still = await turn(id, { observe: observe(0) })
+  expect(still.end).toMatchObject({ status: "ok", entryId: still.runId })
+  expect(
+    (
+      await db
+        .select()
+        .from(worldPatches)
+        .where(eq(worldPatches.entryId, still.runId))
+    ).map((row) => row.source)
+  ).toEqual(["world"])
+  expect(await clock(id)).toBe(510)
+  expect(await cell(id, "body")).toEqual(afterHalf)
+
+  // Stop and a failed narrator publish their partial passage but never tick the body.
   const stopped = await turn(id, { stop: true, observe: observe(45) })
-  expect(stopped.end).toMatchObject({ status: "aborted" })
+  expect(stopped.end).toMatchObject({
+    status: "aborted",
+    entryId: stopped.runId,
+  })
   expect(stopped.text).toBe("The skiff turned. ")
-  expect(await cell(id, "body")).toEqual(afterRetry)
-
-  // A failed narrator never ticks the body either.
+  expect(await cell(id, "body")).toEqual(afterHalf)
   const failed = await turn(id, { fail: true, observe: observe(45) })
-  expect(failed.end).toMatchObject({ status: "error" })
-  expect(await cell(id, "body")).toEqual(afterRetry)
-  // One write for the hour and one for the retried take; nothing else ticked.
+  expect(failed.end).toMatchObject({ status: "error", entryId: failed.runId })
+  expect(failed.text).toBe("The skiff turned. ")
+  expect(await cell(id, "body")).toEqual(afterHalf)
+  // One write for the hour and one for its retried take; nothing else ticked.
   expect(await writes(id, "body")).toBe(2)
 }, 60_000)
 
@@ -614,9 +630,7 @@ test("background clock advances and absent world.read never tick the body", asyn
   const declined = await turn(id, {})
   expect(declined.end).toMatchObject({ status: "ok", entryId: declined.runId })
   expect(
-    (await backgroundWorldRuns(id, 1)).map(
-      (row) => `${row.requestKind}:${row.status}`
-    )
+    (await settledWorld(id, 1)).map((row) => `${row.requestKind}:${row.status}`)
   ).toEqual(["world:ok"])
   expect(await clock(id)).toBe(480 + BACKGROUND_MINUTES)
   expect(await cell(id, "body")).toBeUndefined()
@@ -766,8 +780,9 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
   expect(summary.passageCount).toBe(600)
   const id = summary.storyId
 
-  // Engine off: modules installed but inert, narrator only.
-  await configure(id, { engine: false })
+  // Engine off: modules installed but inert, narrator only. Living World is
+  // on so its background catch-up runs here, never during the engine turn.
+  await configure(id, { engine: false, world: true })
   await install(id, economy, physiology, relationships)
   const promptsBefore = host.narratorPrompts.length
   const plain = await turn(id)
@@ -781,14 +796,13 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
     narratorPromptChars: host.narratorPrompts.at(-1)!.length,
   })
 
-  // Enabling Living World on a long story starts background catch-up passes.
-  // A clock-consuming turn that overlaps one fails closed, so let them finish.
+  // A clock-consuming engine turn that overlaps a background world pass
+  // fails closed, so the catch-up for the plain turn finishes first.
+  const catchUp = (await settledWorld(id, 1)).length
   await configure(id, { world: true })
-  const catchUp = await quietWorld(id)
   await api(`${storyPath(id)}/world/patch`, {
     ops: [{ type: "set-clock", minutes: 480 }],
   })
-  const ledgerBefore = (await ledger(id)).length
   started = performance.now()
   const engine = await turn(id, {
     observe: observe(45),
@@ -806,6 +820,7 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
                 item: "plasma rifle",
               }),
               call("economy__purchase", { ref: "stew-1", item: "the usual" }),
+              call("economy__purchase", { ref: "stew-1", item: "the usual" }),
               call("economy__purchase", { ref: "stew-1", item: "mount" }),
             ]
           : [],
@@ -819,7 +834,8 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
   const purchases = results.economy__purchase ?? []
   expect(purchases[0]).toContain("unknown_item")
   expect(purchases[1]).toContain('"settled"')
-  expect(purchases[2]).toContain("ref_reused")
+  expect(purchases[2]).toContain('"duplicate":true')
+  expect(purchases[3]).toContain("ref_reused")
   expect(await cell(id, "purse")).toBe(36)
   // Stew feeds the player in the input stage; the clock ticks once at finish.
   expect(await cell(id, "body")).toEqual({
@@ -829,7 +845,10 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
     warmth: 51,
   })
   expect(await clock(id)).toBe(525)
-  const rows = (await ledger(id)).slice(ledgerBefore)
+  const rows = (await ledger(id)).filter(
+    (row) =>
+      row.subjectGroupId === engine.runId || row.storyEntryId === engine.runId
+  )
   const firstAgent = engine.rounds[0]!
   observations.push({ step: "world catch-up", backgroundWorldPasses: catchUp })
   observations.push({
