@@ -40,7 +40,7 @@ import {
 import { boundFeedback } from "./context"
 import { EngineLimitError, engineLimits, type EngineLimits } from "./limits"
 import type { AgentCall, AgentMessage, AgentRound, AgentTool } from "./types"
-import type { EngineCallRecord, TurnSpend } from "./usage"
+import { createTurnSpend, type EngineCallRecord, type TurnSpend } from "./usage"
 
 export interface AgentProviderOptions {
   storyId: string
@@ -333,7 +333,11 @@ export function createAgentRound(
   const io = { ...defaults, ...overrides }
   const { settings } = options
   const limits = engineLimits(options.limits)
-  const maxTokens = options.maxTokens ?? limits.maxCompletionTokens
+  const maxTokens = Math.min(
+    options.maxTokens ?? limits.maxCompletionTokens,
+    limits.maxCompletionTokens
+  )
+  const spend = options.spend ?? createTurnSpend()
   let requests = 0
   const { modelId } = settings
   const local = isLocalModelId(modelId)
@@ -348,10 +352,19 @@ export function createAgentRound(
     if (requests >= limits.maxRequests) {
       throw new EngineLimitError("The turn used all of its agent requests.")
     }
+    const opening = messages.reduce(
+      (sum, message) =>
+        message.role === "system" || message.role === "user"
+          ? sum + message.content.length
+          : sum,
+      0
+    )
+    if (opening > limits.maxPromptChars) {
+      throw new EngineLimitError("The agent's story context is too long.")
+    }
     if (
       limits.maxCostUsd !== null &&
-      options.spend &&
-      options.spend.agentCostUsd() >= limits.maxCostUsd
+      spend.agentCostUsd() >= limits.maxCostUsd
     ) {
       throw new EngineLimitError("The turn reached its agent spending limit.")
     }
@@ -486,7 +499,7 @@ export function createAgentRound(
     } finally {
       const { generationId, usage, cacheWriteTokens } = measurements
       await io.settle(callId, { status, generationId, usage })
-      options.spend?.record({
+      spend.record({
         role: "agent",
         callId,
         modelId,

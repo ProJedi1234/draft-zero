@@ -80,7 +80,7 @@ function frozen<T>(value: T): T {
 describe("engineMessages", () => {
   test("puts static instructions first and marks the narrator's stable segments", () => {
     const composed = frozen(context(paragraphs(0, 4)))
-    const [system, user] = engineMessages(composed)
+    const [system, user] = engineMessages(composed, { maxPromptChars: 8_192 })
     expect(system).toEqual({ role: "system", content: AGENT_SYSTEM_PROMPT })
     expect(user.role).toBe("user")
     expect(user.content).toBe(renderPrompt(composed))
@@ -91,8 +91,12 @@ describe("engineMessages", () => {
       offset += segment.text.length
       if (segment.cache) ends.push(offset)
     }
-    expect(user.cacheBreaks).toEqual(ends)
+    // Head and summary end their segments; the manuscript break sits inside its own.
+    expect(user.cacheBreaks!.slice(0, 2)).toEqual(ends.slice(0, 2))
     expect(user.cacheBreaks).toHaveLength(3)
+    expect(user.cacheBreaks![2]).toBeGreaterThan(ends[1])
+    expect(user.cacheBreaks![2]).toBeLessThanOrEqual(ends[2])
+    expect(user.content.slice(0, user.cacheBreaks![2])).toEndWith("\n\n")
     // The tail (volatile lore, world, author's note, newest paragraph) stays after every break.
     const tail = user.content.slice(user.cacheBreaks!.at(-1))
     expect(tail).toContain("[Lore: Gull]")
@@ -121,10 +125,18 @@ describe("engineMessages", () => {
       if (user.role !== "user") throw new Error("expected user")
       return user
     }
+    // Providers match a cache entry only where a marked block ends, so every
+    // marked block must be byte-identical on the next turn, not merely a prefix.
+    const blocks = (user: { content: string; cacheBreaks?: number[] }) =>
+      user.cacheBreaks!.map((end) => user.content.slice(0, end))
     const turn = render(context(paragraphs(0, 200)))
-    const cached = turn.content.slice(0, turn.cacheBreaks!.at(-1))
     const next = render(context([...paragraphs(0, 200), "The lamp hums."]))
-    expect(next.content.startsWith(cached)).toBeTrue()
+    const after = render(
+      context([...paragraphs(0, 200), "The lamp hums.", "It dims."])
+    )
+    expect(turn.cacheBreaks).toHaveLength(3)
+    expect(blocks(next)).toEqual(blocks(turn))
+    expect(blocks(after)).toEqual(blocks(turn))
 
     // A per-turn exact trim would move the start on all 20 turns.
     const starts = new Set(
@@ -143,6 +155,12 @@ describe("engineMessages", () => {
     )
     expect(user.content).toContain("x".repeat(30_000))
     expect(user.content).not.toContain("Old scene.")
+    const trailing = userMessage(
+      engineMessages(context(["Old scene.", "x".repeat(30_000) + "\n\n"]), {
+        maxPromptChars: 10_000,
+      })
+    )
+    expect(trailing.content).toContain("x".repeat(30_000))
   })
 })
 
@@ -157,19 +175,49 @@ describe("boundFeedback", () => {
       { role: "user", content: "Context" },
       tool("a", 600),
     ]
-    const round2 = [...round1, tool("b", 600), tool("c", 100)]
+    const round2 = [...round1, tool("b", 600), tool("c", 300), tool("d", 300)]
     const first = boundFeedback(round1, 1_000)
     const second = boundFeedback(round2, 1_000)
     expect(second.slice(0, first.length)).toEqual(first)
-    expect(second[2]).toMatchObject({ tool_call_id: "b" })
-    expect((second[2] as { content: string }).content).toContain(
-      "feedback limit"
-    )
-    // Later short results still count against the spent budget.
-    expect((second[3] as { content: string }).content).toContain(
-      "feedback limit"
-    )
+    const sent = second.map((message) => String(message.content))
+    expect(sent[2]).toContain("feedback limit")
+    expect(sent[3]).toBe("r".repeat(300))
+    expect(sent[4]).toContain("feedback limit")
+    // Markers count as sent feedback too.
+    const total = sent.slice(1).reduce((sum, text) => sum + text.length, 0)
+    expect(total).toBeLessThanOrEqual(1_000 + sent[4].length)
     expect(round2[2]).toEqual(tool("b", 600))
+  })
+
+  test("never omits the narrated passage the output stage reviews", () => {
+    const messages: AgentMessage[] = [
+      { role: "user", content: "Context" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "lore",
+            type: "function",
+            function: { name: "find_lore", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "lore", content: "r".repeat(900) },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "write",
+            type: "function",
+            function: { name: "story_write", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "write", content: "p".repeat(500) },
+    ]
+    expect(boundFeedback(messages, 1_000)[4]).toEqual(messages[4])
   })
 })
 

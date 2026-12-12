@@ -623,7 +623,6 @@ test("per-turn limits refuse a request before a ledger row or provider call", as
     const round = createAgentRound(
       {
         ...options,
-        maxTokens: undefined,
         limits: {
           maxRequests: 2,
           maxCompletionTokens: 77,
@@ -663,6 +662,22 @@ test("a cost cap stops further agent requests once priced spend reaches it", asy
   await expect(round(input())).rejects.toThrow("spending limit")
   expect(io.fetch).toHaveBeenCalledTimes(2)
   expect(spend.agentCostUsd()).toBeCloseTo(0.004)
+
+  // Without a caller's accumulator the cap still holds.
+  const free = createAgentRound({ ...options, limits: { maxCostUsd: 0 } }, io)
+  await expect(free(input())).rejects.toThrow("spending limit")
+  expect(io.fetch).toHaveBeenCalledTimes(2)
+})
+
+test("an oversized opening context is refused before any ledger row", async () => {
+  const io = mockIO()
+  const round = createAgentRound(
+    { ...options, limits: { maxPromptChars: 30 } },
+    io
+  )
+  await expect(round(input())).rejects.toBeInstanceOf(EngineLimitError)
+  expect(io.open).not.toHaveBeenCalled()
+  expect(io.fetch).not.toHaveBeenCalled()
 })
 
 test("each settled round reports cache reads and writes beside its ledger row", async () => {
