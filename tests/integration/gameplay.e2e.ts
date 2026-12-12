@@ -787,6 +787,8 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
   const promptsBefore = host.narratorPrompts.length
   const plain = await turn(id)
   expect(plain.end).toMatchObject({ status: "ok" })
+  const plainEntry = plain.end.type === "end" ? plain.end.entryId : null
+  if (!plainEntry) throw new Error("The plain turn committed no passage")
   expect(plain.rounds).toEqual([])
   expect(host.narratorPrompts.length).toBe(promptsBefore + 1)
   expect(await effectRows(id)).toEqual([])
@@ -798,6 +800,19 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
 
   // A clock-consuming engine turn that overlaps a background world pass
   // fails closed, so the catch-up for the plain turn finishes first.
+  const db = await getDb()
+  const deadline = Date.now() + 15_000
+  while (
+    !(
+      await db
+        .select()
+        .from(worldPatches)
+        .where(eq(worldPatches.entryId, plainEntry))
+    ).length
+  ) {
+    if (Date.now() > deadline) throw new Error("The plain turn never caught up")
+    await Bun.sleep(25)
+  }
   const catchUp = (await settledWorld(id, 1)).length
   await configure(id, { world: true })
   await api(`${storyPath(id)}/world/patch`, {
