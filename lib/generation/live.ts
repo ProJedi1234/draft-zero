@@ -503,7 +503,11 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       const prepared = prepareModuleRuntime({
         resolution: modules,
         scripts: modules.active.some((m) => m.scripts.length > 0)
-          ? await openScriptHost({ seed: run.runId, clock: Date.now() })
+          ? await openScriptHost({
+              seed: run.runId,
+              clock: Date.now(),
+              signal,
+            })
           : undefined,
       })
       signal.throwIfAborted()

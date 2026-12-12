@@ -73,6 +73,8 @@ export interface ScriptSandboxOptions {
   /** Epoch milliseconds that `Date.now()` and `new Date()` report. */
   clock: number
   limits?: Partial<ScriptSandboxLimits>
+  /** Stops waiting for the engine to start. */
+  signal?: AbortSignal
 }
 
 const topic = z
@@ -94,7 +96,7 @@ const outcomeSchema = (limits: ScriptSandboxLimits) =>
 export async function createScriptSandbox(
   options: ScriptSandboxOptions
 ): Promise<ScriptHost> {
-  await pool.warm()
+  await pool.warm(options.signal)
   const limits = { ...DEFAULT_SCRIPT_SANDBOX_LIMITS, ...options.limits }
   const schema = outcomeSchema(limits)
   const calls = new Map<string, number>()
@@ -184,6 +186,8 @@ interface Job {
 interface Slot {
   worker: Worker
   ready: Promise<void>
+  /** Rejects `ready` if the worker dies first. */
+  abandon(error: unknown): void
   dead: boolean
   job?: Job
 }
@@ -205,7 +209,12 @@ function createPool() {
     })
     const started = Promise.withResolvers<void>()
     started.promise.catch(() => {})
-    const slot: Slot = { worker, ready: started.promise, dead: false }
+    const slot: Slot = {
+      worker,
+      ready: started.promise,
+      abandon: started.reject,
+      dead: false,
+    }
     slots.push(slot)
     const startup = setTimeout(
       () => kill(slot, new Error("The script sandbox did not start.")),
@@ -213,21 +222,24 @@ function createPool() {
     )
     worker.on("message", (reply: WorkerReply) => {
       if ("ready" in reply) {
-        clearTimeout(startup)
         started.resolve()
         return pump()
       }
       const job = slot.job
+      if (!job) return
       slot.job = undefined
-      job?.settle(
+      job.settle(
         reply.ok
           ? { json: reply.json }
           : { error: new BuiltinRefusal(reply.message) }
       )
       pump()
     })
+    started.promise.then(
+      () => clearTimeout(startup),
+      () => clearTimeout(startup)
+    )
     const crash = (error: unknown) => {
-      clearTimeout(startup)
       started.reject(error)
       kill(slot, new BuiltinRefusal("The script sandbox failed."))
     }
@@ -242,6 +254,7 @@ function createPool() {
   function kill(slot: Slot, error: unknown) {
     if (slot.dead) return
     slot.dead = true
+    slot.abandon(error)
     slots.splice(slots.indexOf(slot), 1)
     slot.worker.removeAllListeners()
     slot.worker.on("error", () => {})
@@ -264,34 +277,58 @@ function createPool() {
   function dispatch(slot: Slot, job: Job) {
     slot.job = job
     let timer: ReturnType<typeof setTimeout> | undefined
+    let sent = 0
+    const timeout = () =>
+      kill(slot, new BuiltinRefusal("The script ran out of time."))
     const abort = () => kill(slot, job.signal.reason)
     const settle = job.settle
     job.settle = (outcome) => {
       clearTimeout(timer)
       job.signal.removeEventListener("abort", abort)
+      // A reply that raced the kill timer is still late.
+      if ("json" in outcome && performance.now() - sent > job.deadlineMs)
+        return settle({
+          error: new BuiltinRefusal("The script ran out of time."),
+        })
       settle(outcome)
     }
     job.signal.addEventListener("abort", abort, { once: true })
-    void slot.ready.then(() => {
-      if (slot.job !== job) return
-      // The deadline starts when the worker can take the call.
-      timer = setTimeout(
-        () => kill(slot, new BuiltinRefusal("The script ran out of time.")),
-        job.deadlineMs
-      )
-      slot.worker.postMessage({ call: job.call })
-    })
+    // A worker that dies first has already failed the job through kill().
+    slot.ready.then(
+      () => {
+        if (slot.job !== job) return
+        // The deadline starts when the worker can take the call.
+        sent = performance.now()
+        timer = setTimeout(timeout, job.deadlineMs)
+        try {
+          slot.worker.postMessage({ call: job.call })
+        } catch (error) {
+          kill(slot, error)
+        }
+      },
+      () => {}
+    )
   }
 
   return {
     /** Starts a worker if none runs, then waits until one has loaded the engine. */
-    async warm() {
+    async warm(signal?: AbortSignal) {
       if (slots.length === 0) spawn()
-      await Promise.any(slots.map((s) => s.ready)).catch((error) => {
+      const ready = Promise.any(slots.map((s) => s.ready)).catch((error) => {
         throw new Error("The script sandbox failed to start.", {
           cause: error instanceof AggregateError ? error.errors[0] : error,
         })
       })
+      if (!signal) return ready
+      signal.throwIfAborted()
+      const stopped = Promise.withResolvers<never>()
+      const stop = () => stopped.reject(signal.reason)
+      signal.addEventListener("abort", stop, { once: true })
+      try {
+        await Promise.race([ready, stopped.promise])
+      } finally {
+        signal.removeEventListener("abort", stop)
+      }
     },
     run(call: GuestCall, deadlineMs: number, signal: AbortSignal) {
       signal.throwIfAborted()

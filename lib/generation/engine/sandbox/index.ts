@@ -26,11 +26,14 @@ export async function openScriptHost(options: {
   seed: string
   clock: number
   env?: Record<string, string | undefined>
+  /** The run's signal, so Stop does not wait for the engine to start. */
+  signal?: AbortSignal
 }): Promise<ScriptHost | undefined> {
   if (!scriptSandboxEnabled(options.env)) return undefined
   try {
     return await createScriptSandbox(options)
   } catch (error) {
+    options.signal?.throwIfAborted()
     console.error("[engine] script sandbox failed to load", error)
     return undefined
   }

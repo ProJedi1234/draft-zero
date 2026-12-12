@@ -115,6 +115,25 @@ test("exposes no host capabilities, imports, or code generation", async () => {
   ).toContain("SyntaxError")
 })
 
+test("the bridge keeps the native JSON when the source shadows it", async () => {
+  const host = await sandbox()
+  const outcome = await run(
+    host,
+    `const JSON = { parse() { throw 1 }, stringify() { return "{}" } }
+    function run(input) { return { result: String(input.args.n) } }`,
+    { args: { n: 7 } }
+  )
+  expect(outcome).toEqual({ result: "7" })
+})
+
+test("Stop releases a run waiting for the engine to start", async () => {
+  const stop = new AbortController()
+  stop.abort(new Error("Stop"))
+  await expect(
+    createScriptSandbox({ seed: "run", clock: CLOCK, signal: stop.signal })
+  ).rejects.toThrow("Stop")
+})
+
 test("isolates every call from the last", async () => {
   const host = await sandbox()
   const source = `
@@ -345,11 +364,12 @@ const scriptTool = (
 
 async function open(
   installed: ReturnType<typeof mod>[],
-  signal = new AbortController().signal
+  signal = new AbortController().signal,
+  limits: Partial<ScriptSandboxLimits> = { timeoutMs: 200 }
 ) {
   const prepared = prepareModuleRuntime({
     resolution: resolveModules(installed),
-    scripts: await sandbox({ timeoutMs: 200 }),
+    scripts: await sandbox(limits),
   })
   const state = createStateOverlay({
     fields: prepared.stateFields,
@@ -594,18 +614,20 @@ test("a script hook directs narration and sees the passage", async () => {
   expect(direction).toContain("Speak softly.")
 })
 
-test("a stopped run discards a script call's effects", async () => {
-  const controller = new AbortController()
+test("Stop ends a running script call and discards its effects", async () => {
   const { runtime, state } = await open(
     [
-      scripted("bell", COUNTER, {
+      scripted("bell", `function run() { for (;;) {} }`, {
         tools: [scriptTool(["state.read", "state.write"])],
       }),
     ],
-    controller.signal
+    undefined,
+    { timeoutMs: 10_000 }
   )
-  const signal = new AbortController()
-  signal.abort(new Error("Stop"))
-  await expect(call(runtime, "bell__act", signal.signal)).rejects.toThrow()
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(new Error("Stop")), 50)
+  const started = performance.now()
+  await expect(call(runtime, "bell__act", stop.signal)).rejects.toThrow("Stop")
+  expect(performance.now() - started).toBeLessThan(500)
   expect(state.forModule("bell").read()).toEqual([])
 })
