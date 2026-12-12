@@ -106,6 +106,7 @@ Return a string, which becomes `{ result }`, or an object.
 | ---------------------------- | ----------- | --------------------------------- |
 | Guest time, compile included | 100 ms      | "The script ran out of time."     |
 | Host kill after              | 250 ms      | Worker terminated, same message   |
+| Waiting calls per process    | 16          | "The script sandbox is busy."     |
 | Heap                         | 16 MiB      | "The script ran out of memory."   |
 | Stack                        | 256 KiB     | "The script recursed too deeply." |
 | Input JSON                   | 256 KiB     | Refused before the call           |
@@ -125,7 +126,11 @@ The runtime's own caps still apply on top: 16 events of 2 KiB per turn, nested 2
 
 ## Known limits
 
-- Two workers serve the whole process. A call waits in a queue when both are busy, and its deadline starts when a worker takes it. A queued call still honours Stop.
+- Two workers serve the whole process. They take waiting calls in arrival order. The 16 waiting slots absorb short bursts while limiting queued input JSON to 4 MiB at the default input limit. When all waiting slots are full, a new call is refused before execution, so it produces no ops or events. Stop frees a waiting slot immediately. A call's deadline starts when a worker is ready to execute it.
 - A worker's WebAssembly memory grows to its peak and does not shrink until the worker is killed.
 - The first call after a kill pays a worker start, which loads the engine, in tens of milliseconds.
 - `next build` cannot bundle the engine, so `next.config.ts` lists both QuickJS packages in `serverExternalPackages`. Turbopack bundles `worker.mjs` itself as a worker chunk.
+
+### Worker memory observation
+
+On macOS arm64 with Node 26.10.0 and the default sandbox limits, both warmed workers started with 16 MiB of WebAssembly memory each. Each worker ran 100 calls that allocated and filled a 1 MiB array, 100 at 8 MiB, and 10,000 at 14 MiB. Each WebAssembly memory grew to 19.25 MiB during the 14 MiB calls and stayed there. Process RSS still climbed, from 54 MiB after warmup to 187 MiB at the end. Aborting both workers brought RSS to 149 MiB. Both replacements started with 16 MiB of WebAssembly memory and accepted new calls. These are measurements from one run. Process RSS includes memory outside WebAssembly.

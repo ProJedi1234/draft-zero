@@ -414,6 +414,56 @@ const COUNTER = `function run(input) {
   }
 }`
 
+test("bounds the shared queue, reuses a cancelled slot, and drains in order", async () => {
+  const host = await sandbox({ timeoutMs: 10_000 })
+  const { runtime, state } = await open([
+    scripted("bell", COUNTER, {
+      tools: [scriptTool(["state.read", "state.write"])],
+    }),
+  ])
+  const blockers = [new AbortController(), new AbortController()]
+  const running = Promise.allSettled(
+    blockers.map(({ signal }) =>
+      run(host, `function run() { for (;;) {} }`, { signal })
+    )
+  )
+  const cancel = new AbortController()
+  const cancelled = run(host, `function run() { return "cancel me" }`, {
+    signal: cancel.signal,
+  }).catch((error: unknown) => error)
+  const order: number[] = []
+  const enqueue = (index: number) =>
+    run(host, `function run() { return "${index}" }`, {
+      signal: blockers[1].signal,
+    }).then(({ result }) => order.push(Number(result)))
+  const waiting = Promise.allSettled(
+    Array.from({ length: 15 }, (_, i) => enqueue(i))
+  )
+  const overflow = () => call(runtime, "bell__act", AbortSignal.timeout(1_000))
+  const busy = JSON.stringify({ error: "The script sandbox is busy." })
+  let replacement: Promise<PromiseSettledResult<number>[]> | undefined
+  try {
+    expect(await overflow()).toBe(busy)
+    expect(state.forModule("bell").read()).toEqual([])
+
+    const stopped = new Error("Stop waiting")
+    cancel.abort(stopped)
+    expect(await cancelled).toBe(stopped)
+    replacement = Promise.allSettled([enqueue(15)])
+    expect(await overflow()).toBe(busy)
+
+    // Only one worker can drain the queue, making its dispatch order observable.
+    blockers[0].abort(new Error("Stop running"))
+    await Promise.all([waiting, replacement])
+    expect(order).toEqual(Array.from({ length: 16 }, (_, i) => i))
+    expect(await call(runtime, "bell__act")).toBe("count 1")
+  } finally {
+    cancel.abort()
+    for (const blocker of blockers) blocker.abort()
+    await Promise.all([running, cancelled, waiting, replacement])
+  }
+})
+
 test("binds script tools and stages their ops through the overlay", async () => {
   const { prepared, runtime, state } = await open([
     scripted("bell", COUNTER, {

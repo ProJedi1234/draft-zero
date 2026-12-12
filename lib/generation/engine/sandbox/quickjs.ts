@@ -174,6 +174,7 @@ function validate(
 }
 
 const POOL_SIZE = 2
+const MAX_WAITING_JOBS = 16
 const WORKER_START_MS = 10_000
 
 interface Job {
@@ -334,6 +335,9 @@ function createPool() {
     },
     run(call: GuestCall, deadlineMs: number, signal: AbortSignal) {
       signal.throwIfAborted()
+      if (queue.length >= MAX_WAITING_JOBS)
+        throw new BuiltinRefusal("The script sandbox is busy.")
+
       const { promise, resolve, reject } = Promise.withResolvers<string>()
       const unqueue = () => {
         const index = queue.indexOf(job)
