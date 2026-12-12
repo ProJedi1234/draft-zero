@@ -82,6 +82,9 @@ const EXPECTED_ORDER = [
   "search",
   "lore_get",
   "world_state",
+  "modules",
+  "engine_state",
+  "test_module",
   "usage",
   "context_breakdown",
   "profiles",
@@ -93,8 +96,10 @@ const EXPECTED_ORDER = [
   "lore_write",
   "world_patch",
   "update_story",
+  "module_write",
   "save_profile",
   "delete_story",
+  "uninstall_module",
   "delete_profile",
 ]
 
@@ -105,13 +110,16 @@ const READ_TOOLS = new Set([
   "search",
   "lore_get",
   "world_state",
+  "modules",
+  "engine_state",
+  "test_module",
   "usage",
   "context_breakdown",
   "profiles",
 ])
 
 describe("createMcpServer", () => {
-  test("registers all 20 planned tools, in the fixed order", async () => {
+  test("registers all 25 planned tools, in the fixed order", async () => {
     const tools = await listTools()
     expect(tools.map((tool) => tool.name)).toEqual(EXPECTED_ORDER)
   })
@@ -137,7 +145,7 @@ describe("createMcpServer", () => {
       expect(tool.inputSchema?.type, `${tool.name} inputSchema root`).toBe(
         "object"
       )
-      // The client model reads all twenty on every tools/list; a nameless
+      // The client model reads all twenty-five on every tools/list; a nameless
       // one costs it a call to find out what it does.
       expect(tool.description?.length ?? 0, `${tool.name}`).toBeGreaterThan(20)
       expect(tool.title, `${tool.name} has no title`).toBeTruthy()
@@ -152,7 +160,13 @@ describe("createMcpServer", () => {
         READ_TOOLS.has(tool.name)
       )
     }
-    for (const name of ["edit", "rewind", "delete_story", "delete_profile"]) {
+    for (const name of [
+      "edit",
+      "rewind",
+      "delete_story",
+      "uninstall_module",
+      "delete_profile",
+    ]) {
       const tool = tools.find((candidate) => candidate.name === name)
       expect(tool?.annotations?.destructiveHint, `${name}`).toBe(true)
     }
