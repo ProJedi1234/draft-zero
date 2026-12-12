@@ -22,7 +22,7 @@ function run(input) {
     const same =
       prior.kind === "income" &&
       prior.total === amount &&
-      prior.item === String(source || "").slice(0, 48)
+      prior.item === String(source || "")
     return {
       result: JSON.stringify(
         same
@@ -44,7 +44,7 @@ function run(input) {
   const entry = {
     ref,
     kind: "income",
-    item: String(source || "").slice(0, 48),
+    item: String(source || ""),
     qty: 1,
     total: amount,
     status: "settled",

@@ -144,7 +144,15 @@ function run(input) {
   ops.push({
     type: "set",
     address: { scope: "module", key: "receipts" },
-    value: [...receipts, { ref, text: receipt }].slice(-RECEIPT_LIMIT),
+    value: [
+      ...receipts,
+      {
+        ref,
+        item: item.id,
+        text: receipt,
+        refundable: !consumed && !recipient,
+      },
+    ].slice(-RECEIPT_LIMIT),
   })
 
   const payload = {

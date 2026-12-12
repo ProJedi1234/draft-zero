@@ -48,6 +48,13 @@ function run(input) {
     ops: [
       {
         type: "set",
+        address: { scope: "module", key: "receipts" },
+        value: (read(input, "module", "receipts") || []).map((r) =>
+          r.item === item.id ? { ...r, refundable: false } : r
+        ),
+      },
+      {
+        type: "set",
         address: { scope: "story", key: "holdings" },
         value: holdings.filter((h) => h.qty > 0),
       },

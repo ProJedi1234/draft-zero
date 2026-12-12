@@ -28,10 +28,10 @@ function run(input) {
       transaction: entry,
     })
   const receipts = read(input, "module", "receipts") || []
-  if (!receipts.some((r) => r.ref === ref))
-    return reply({ declined: "not_this_turn", transaction: entry })
-  if (entry.recipient)
-    return reply({ declined: "already_given", transaction: entry })
+  const receipt = receipts.find((r) => r.ref === ref)
+  if (!receipt) return reply({ declined: "not_this_turn", transaction: entry })
+  if (!receipt.refundable)
+    return reply({ declined: "goods_gone", transaction: entry })
 
   const holdings = (read(input, "story", "holdings") || []).map((h) => ({
     ...h,
@@ -69,7 +69,15 @@ function run(input) {
       {
         type: "set",
         address: { scope: "module", key: "receipts" },
-        value: receipts.filter((r) => r.ref !== ref),
+        value: receipts.map((r) =>
+          r.ref === ref
+            ? {
+                ...r,
+                refundable: false,
+                text: `Returned ${r.text.replace(/^Bought /, "")}; the money was paid back`,
+              }
+            : r
+        ),
       },
     ],
   }

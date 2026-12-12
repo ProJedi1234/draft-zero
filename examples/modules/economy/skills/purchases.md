@@ -27,7 +27,7 @@ Players rarely name a catalog item. Turn what they say into at most one `purchas
 
 - To buy something for a character, pass `recipient` with their lorebook id. Look the name up with `character_lookup` first, and ask through the narrator when the name matches more than one character. A gift never enters the pack.
 - Meals, drinks at the bar and rooms are consumed on purchase. Bread, rations and waterskins go into the pack, and `consume` eats or drinks them later.
-- `refund` returns a purchase by ref while the goods are still carried.
+- `refund` takes back a purchase made this turn, by ref, while those goods are still in the pack. Anything bought on an earlier turn, eaten, or given away is final.
 
 ## Narration
 

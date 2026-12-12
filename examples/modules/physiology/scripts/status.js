@@ -42,9 +42,7 @@ function run(input) {
     }
   return {
     result: JSON.stringify({
-      body: Object.fromEntries(
-        Object.entries(body).map(([need, value]) => [need, Math.round(value)])
-      ),
+      body,
       environment,
       feeling,
     }),

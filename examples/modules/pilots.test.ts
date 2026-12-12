@@ -216,6 +216,9 @@ test("one ref charges once; a new ref is a separate purchase", async () => {
   const settled = await t.publish()
   expect(settled.direction).toContain("Bought 2 × Loaf of bread")
   expect(settled.direction).not.toContain("Bought 1 × Loaf of bread")
+  expect(settled.direction).toContain(
+    "Returned 1 × Loaf of bread for 2 crowns; the money was paid back"
+  )
 
   // A turn offers eight module calls, so the rest happens on the next turn.
   const next = turn(settled.ops)
@@ -537,4 +540,22 @@ test("packing expands data markers in declared script resources too", async () =
   expect(packed.resources.find((r) => r.path === "run.js")!.content).toBe(
     'const D = {"a":1}'
   )
+})
+
+test("eaten goods cannot be refunded against newer stock, and a lone refund still reaches the narrator", async () => {
+  const t = turn()
+  await t.call("economy__purchase", { ref: "loaf-a", item: "bread" })
+  await t.call("economy__consume", { item: "bread" })
+  await t.call("economy__purchase", { ref: "loaf-b", item: "bread" })
+  const refund = await t.call("economy__refund", { ref: "loaf-a" })
+  expect(refund.declined).toBe("goods_gone")
+  expect(t.cell("economy", "purse")).toBe(36)
+  expect(t.cell("economy", "holdings")).toEqual([{ item: "bread", qty: 1 }])
+
+  const lone = turn()
+  await lone.call("economy__purchase", { ref: "rope-1", item: "rope" })
+  await lone.call("economy__refund", { ref: "rope-1" })
+  const { direction } = await lone.publish()
+  expect(direction).toContain("Returned 1 × Coil of hemp rope")
+  expect(direction).not.toContain("Bought")
 })

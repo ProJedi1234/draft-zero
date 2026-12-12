@@ -166,9 +166,16 @@
             "text": {
               "type": "string",
               "maxLength": 200
+            },
+            "item": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "refundable": {
+              "type": "boolean"
             }
           },
-          "required": ["ref", "text"],
+          "required": ["ref", "item", "text", "refundable"],
           "additionalProperties": false
         }
       }

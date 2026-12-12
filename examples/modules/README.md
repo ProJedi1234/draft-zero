@@ -51,7 +51,7 @@ await installModule(
 - The ledger keeps the 24 most recent transactions. A ref older than that can be used again.
 - A short purse returns `declined: "insufficient_funds"` with the total and the purse. Nothing changes and no event is sent.
 - `receive` follows the same ref rules, comparing the amount and source.
-- `refund` takes back a purchase made this turn while the goods are still in the pack. A second refund of the same ref pays nothing. The narrator's list drops a refunded purchase.
+- `refund` takes back a purchase made this turn while the goods are still in the pack. A second refund of the same ref pays nothing. Eating that kind of item first makes the purchase final. The narrator hears a refunded purchase as returned.
 - Every settled purchase is listed for the narrator before it writes. The list clears at the start of the next turn.
 
 ### Retry, undo and replay
