@@ -71,7 +71,9 @@ export function createSkillSession({
   grants = [],
   limits: overrides,
 }: SkillSessionInput): SkillSession {
-  const limits = { ...DEFAULT_SKILL_LIMITS, ...overrides }
+  const limits = { ...DEFAULT_SKILL_LIMITS }
+  for (const [key, value] of Object.entries(overrides ?? {}))
+    if (value !== undefined) limits[key as keyof SkillSessionLimits] = value
   const granted = new Set(grants)
   const allows = (permissions: readonly string[] = []) =>
     permissions.every((permission) => granted.has(permission))
@@ -370,7 +372,10 @@ async function withDeadline<T>(
   })
   try {
     return await Promise.race([
-      Promise.resolve().then(() => work(controller.signal)),
+      Promise.resolve().then(() => {
+        controller.signal.throwIfAborted()
+        return work(controller.signal)
+      }),
       stopped,
     ])
   } finally {

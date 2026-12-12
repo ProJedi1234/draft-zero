@@ -72,7 +72,7 @@ export function createSkillCatalog(
   descriptors: readonly SkillDescriptor[]
 ): SkillCatalog {
   const byId = new Map<string, SkillDescriptor>()
-  for (const skill of descriptors) {
+  for (const skill of descriptors.map(snapshot)) {
     const fail = (reason: string) => {
       throw new SkillCatalogError(
         `Skill ${JSON.stringify(skill.id)}: ${reason}`
@@ -124,6 +124,31 @@ export function createSkillCatalog(
     [...byId.values()].sort((a, b) => compare(a.id, b.id))
   )
   return Object.freeze({ skills, get: (id: string) => byId.get(id) })
+}
+
+/** Copies and freezes descriptor data, so later edits cannot change grants or schemas. */
+function snapshot(skill: SkillDescriptor): SkillDescriptor {
+  return deepFreeze({
+    ...skill,
+    tags: skill.tags && [...skill.tags],
+    permissions: skill.permissions && [...skill.permissions],
+    references: skill.references?.map((reference) => ({ ...reference })),
+    tools: skill.tools?.map((tool) => ({
+      ...tool,
+      stages: [...tool.stages],
+      permissions: tool.permissions && [...tool.permissions],
+      limits: tool.limits && { ...tool.limits },
+      parameters: structuredClone(tool.parameters),
+    })),
+  })
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) deepFreeze(child)
+  }
+  return value
 }
 
 export function skillToolName(skillId: string, toolName: string): string {

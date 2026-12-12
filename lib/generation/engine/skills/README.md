@@ -4,18 +4,18 @@ Skills give the story agent optional instructions and tools that it loads on dem
 
 ## Interface
 
-| Export | Role |
-| --- | --- |
-| `createSkillCatalog(descriptors)` | Validates plain `SkillDescriptor[]` and freezes them. Throws `SkillCatalogError` on a bad id, name, stage, limit or schema. |
-| `createSkillSession({ catalog, grants, limits })` | Holds one turn's activations. Create one per run. |
-| `session.tools` | Pass as `runEngineTurn({ tools: session.tools })`. The loop re-reads it every round. |
-| `session.index()` | Compact listing of loadable skills for the agent's opening context. Empty when none are visible. |
-| `session.active()` | Skill ids in activation order. |
+| Export                                            | Role                                                                                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `createSkillCatalog(descriptors)`                 | Validates plain `SkillDescriptor[]` and freezes them. Throws `SkillCatalogError` on a bad id, name, stage, limit or schema. |
+| `createSkillSession({ catalog, grants, limits })` | Holds one turn's activations. Create one per run.                                                                           |
+| `session.tools`                                   | Pass as `runEngineTurn({ tools: session.tools })`. The loop re-reads it every round.                                        |
+| `session.index()`                                 | Compact listing of loadable skills for the agent's opening context. Empty when none are visible.                            |
+| `session.active()`                                | Skill ids in activation order.                                                                                              |
 
 ## Descriptor
 
 - `instructions` and each `references[].load` are loaders taking `{ signal }`. They run only when the agent asks.
-- `tools[].parameters` is a JSON Schema subset (`schema.ts`). The provider sees the same schema the validator enforces. Strings and arrays need `maxLength` or `maxItems`, and `additionalProperties` may only be `false`.
+- `tools[].parameters` is a JSON Schema subset (`schema.ts`). The provider sees the same schema the validator enforces. Strings and arrays need `maxLength` or `maxItems`, a string `enum` takes no length limits, and every object must set `additionalProperties: false`. The catalog copies and freezes descriptor data, so later edits to the input have no effect.
 - `tools[].execute(args, { stage, signal, passage, callId, skillId })` receives validated arguments. Bind story and run services in the closure. A handler must never publish a passage.
 - `permissions` on a skill hide it unless every one is granted. `permissions` on a tool withhold only that tool, and the load result names it.
 

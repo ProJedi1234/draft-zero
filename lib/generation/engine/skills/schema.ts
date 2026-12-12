@@ -51,10 +51,8 @@ function check(
     case "object": {
       const properties = schema.properties ?? {}
       if (!isRecord(properties)) return `${path}.properties must be an object`
-      if (
-        schema.additionalProperties !== undefined &&
-        schema.additionalProperties !== false
-      )
+      // An omitted value would tell the provider extra keys are fine while validation rejects them.
+      if (schema.additionalProperties !== false)
         return `${path}.additionalProperties must be false`
       const required = schema.required ?? []
       if (
@@ -71,12 +69,15 @@ function check(
       return null
     }
     case "string":
-      if (Array.isArray(schema.enum))
-        return schema.enum.length > 0 &&
+      if (schema.enum !== undefined) {
+        if (schema.minLength !== undefined || schema.maxLength !== undefined)
+          return `${path} cannot combine enum with length limits`
+        return Array.isArray(schema.enum) &&
+          schema.enum.length > 0 &&
           schema.enum.every((v) => typeof v === "string")
           ? null
           : `${path}.enum must list strings`
-      if (schema.enum !== undefined) return `${path}.enum must be an array`
+      }
       return bound(schema, path, "minLength", "maxLength")
     case "integer":
     case "number":
@@ -141,12 +142,11 @@ export function argumentProblem(
         return schema.enum.includes(value)
           ? null
           : `${path} must be one of ${schema.enum.join(", ")}`
-      if (value.length > (schema.maxLength as number))
+      // JSON Schema counts code points, not UTF-16 units.
+      const length = [...value].length
+      if (length > (schema.maxLength as number))
         return `${path} is longer than ${schema.maxLength} characters`
-      if (
-        typeof schema.minLength === "number" &&
-        value.length < schema.minLength
-      )
+      if (typeof schema.minLength === "number" && length < schema.minLength)
         return `${path} is shorter than ${schema.minLength} characters`
       return null
     }

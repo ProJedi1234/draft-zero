@@ -65,7 +65,11 @@ const weather: SkillDescriptor = {
       name: "forecast",
       description: "Report the weather after the passage.",
       stages: ["output"],
-      parameters: { type: "object", properties: {} },
+      parameters: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
       execute: () => "Clear skies.",
     },
   ],
@@ -117,6 +121,7 @@ test("the catalog rejects descriptors the validator could not enforce", () => {
             parameters: {
               type: "object",
               properties: { note: { type: "string" } },
+              additionalProperties: false,
             },
           }),
         ],
@@ -167,12 +172,67 @@ test("argument validation covers types, bounds, enums and unknown keys", () => {
         items: { type: "string", maxLength: 3 },
       },
     },
+    additionalProperties: false,
   }
   expect(schemaProblem(list)).toBeNull()
   expect(argumentProblem(list, { tags: ["a", "b", "c"] })).toContain(
     "more than 2"
   )
   expect(argumentProblem(list, { tags: ["long"] })).toContain("longer than 3")
+  expect(argumentProblem(list, { tags: ["🙂🙂🙂"] })).toBeNull()
+  expect(schemaProblem({ type: "object", properties: {} })).toContain(
+    "additionalProperties must be false"
+  )
+  expect(
+    schemaProblem({
+      type: "object",
+      properties: { item: { type: "string", enum: ["rope"], maxLength: 1 } },
+      additionalProperties: false,
+    })
+  ).toContain("cannot combine enum with length limits")
+})
+
+test("the catalog snapshots descriptors, so later edits cannot widen a grant", async () => {
+  const permissions = ["money.refund"]
+  const tool = buyTool({ name: "refund", permissions })
+  const catalog = createSkillCatalog([shop({ tools: [tool] })])
+  permissions.length = 0
+  ;(tool.parameters.properties as Record<string, unknown>).price = {
+    type: "integer",
+  }
+  const session = createSkillSession({ catalog })
+  const load = session.tools()[1]
+  expect(
+    await load.execute(
+      { skill: "shop" },
+      { stage: "input", signal, callId: "l" }
+    )
+  ).toContain("Not permitted this turn: refund.")
+  expect(
+    catalog.get("shop")!.tools![0].parameters.properties
+  ).not.toHaveProperty("price")
+})
+
+test("a call cancelled before its handler starts never enters it", async () => {
+  const execute = mock(() => "Bought.")
+  const session = createSkillSession({
+    catalog: createSkillCatalog([shop({ tools: [buyTool({ execute })] })]),
+    limits: { maxToolCalls: undefined },
+  })
+  await session
+    .tools()[1]
+    .execute({ skill: "shop" }, { stage: "input", signal, callId: "l" })
+  expect(names(session.tools())).toContain("shop__buy")
+  const controller = new AbortController()
+  const pending = session
+    .tools()[3]
+    .execute(
+      { item: "rope" },
+      { stage: "input", signal: controller.signal, callId: "b" }
+    )
+  controller.abort(new Error("stopped"))
+  await expect(pending).rejects.toThrow("stopped")
+  expect(execute).not.toHaveBeenCalled()
 })
 
 test("discovery is compact, deterministic and hides skills the turn may not use", async () => {
