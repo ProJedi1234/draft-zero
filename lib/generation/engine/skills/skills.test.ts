@@ -192,6 +192,56 @@ test("argument validation covers types, bounds, enums and unknown keys", () => {
   ).toContain("cannot combine enum with length limits")
 })
 
+test.each([{ type: "constructor" }, { type: "constructor", foo: 1 }])(
+  "rejects an unsupported nested schema type %#",
+  (child) => {
+    expect(
+      schemaProblem({
+        type: "object",
+        properties: { child },
+        additionalProperties: false,
+      })
+    ).toContain("parameters.properties.child.type must be one of")
+  }
+)
+
+test.each(["properties", "required"])(
+  "rejects null %s and accepts its omission",
+  (key) => {
+    const schema = { type: "object", additionalProperties: false }
+    expect(schemaProblem({ ...schema, [key]: null })).toContain(
+      `parameters.${key} must`
+    )
+    expect(schemaProblem(schema)).toBeNull()
+    expect(argumentProblem(schema, {})).toBeNull()
+  }
+)
+
+test.each(["constructor", "toString", "__proto__"])(
+  "validates %s as a declaration and argument only when it is an own property",
+  (name) => {
+    const empty = { type: "object", additionalProperties: false }
+    const required = { ...empty, required: [name] }
+    expect(schemaProblem(required)).toBe(
+      "parameters.required must name declared properties"
+    )
+    expect(argumentProblem(empty, { [name]: true })).toBe(
+      `arguments.${name} is not a known argument`
+    )
+
+    const declared = {
+      ...required,
+      properties: { [name]: { type: "boolean" } },
+    }
+    expect(schemaProblem(declared)).toBeNull()
+    expect(argumentProblem(declared, {})).toBe(`arguments.${name} is required`)
+    expect(argumentProblem(declared, { [name]: false })).toBeNull()
+    expect(argumentProblem(declared, { [name]: null })).toBe(
+      `arguments.${name} must be a boolean`
+    )
+  }
+)
+
 test("the catalog snapshots descriptors, so later edits cannot widen a grant", async () => {
   const permissions = ["money.refund"]
   const tool = buyTool({ name: "refund", permissions })
