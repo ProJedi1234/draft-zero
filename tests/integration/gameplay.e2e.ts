@@ -345,6 +345,35 @@ async function writes(storyId: string, key: string) {
     .filter(({ op }) => op.address.key === key).length
 }
 
+let rpcId = 0
+/** The live run's trace as MCP `engine_state` reports it. */
+async function trace(storyId: string, runId: string) {
+  const response = await fetch(base + "/api/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++rpcId,
+      method: "tools/call",
+      params: { name: "engine_state", arguments: { storyId } },
+    }),
+  })
+  expect(response.status).toBe(200)
+  const body = await response.text()
+  const message = JSON.parse(
+    body.startsWith("{") ? body : (body.match(/^data: (.*)$/m)?.[1] ?? "")
+  )
+  const turns = message.result.structuredContent.turns as {
+    runId: string
+    status?: string
+    calls: { tool: string; outcome: string }[]
+  }[]
+  return turns.find((t) => t.runId === runId)
+}
+
 async function clock(id: string) {
   return (await api<{ state: { minutes: number } }>(`${storyPath(id)}/world`))
     .state.minutes
@@ -544,6 +573,14 @@ test("a gift to a name instead of an ID charges nothing and bonds no one", async
   expect(await cell(id, "purse")).toBeUndefined()
   expect(await cell(id, "bond", "Mara")).toBeUndefined()
   expect(host.narratorPrompts.at(-1)).not.toContain("Silk ribbon")
+  // The live trace reports the refusal as an outcome, never its text.
+  const traced = await trace(id, run.runId)
+  expect(traced?.calls.map((c) => [c.tool, c.outcome])).toEqual([
+    ["skill_load", "ok"],
+    ["skill_load", "ok"],
+    ["economy__purchase", "refused"],
+  ])
+  expect(JSON.stringify(traced)).not.toContain("live lore")
 }, 30_000)
 
 test("the body follows the Living World clock and nothing else", async () => {
@@ -860,6 +897,18 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
     warmth: 51,
   })
   expect(await clock(id)).toBe(525)
+  // Business declines are normal returns; the trace keeps no lookup results.
+  const traced = await trace(id, engine.runId)
+  expect(traced).toMatchObject({ status: "ok", blocked: null })
+  expect(traced!.calls.map((c) => [c.tool, c.outcome])).toEqual([
+    ["character_lookup", "ok"],
+    ["character_lookup", "ok"],
+    ["skill_load", "ok"],
+    ["skill_load", "ok"],
+    ...Array(4).fill(["economy__purchase", "ok"]),
+    ["story_observe", "ok"],
+  ])
+  expect(JSON.stringify(traced)).not.toContain("Eli Marsh")
   const rows = (await ledger(id)).filter(
     (row) =>
       row.subjectGroupId === engine.runId || row.storyEntryId === engine.runId
@@ -892,6 +941,9 @@ test("a 2,175-card imported story plays ordinary and engine turns", async () => 
           : [],
   })
   expect(wallet.end).toMatchObject({ status: "ok" })
+  // Traces live in the server process, so only the new run is traced.
+  expect(await trace(id, engine.runId)).toBeUndefined()
+  expect(await trace(id, wallet.runId)).toMatchObject({ status: "ok" })
   expect(wallet.rounds.at(-1)!.results.economy__wallet?.[0]).toContain(
     '"purse":36'
   )
