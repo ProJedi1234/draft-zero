@@ -90,7 +90,7 @@ export function engineHost(
             )
           }
           if (body.model !== "director") {
-            const answer = options.background?.(body)
+            const answer = await options.background?.(body)
             return answer === undefined
               ? new Response(null, { status: 400 })
               : Response.json(answer)

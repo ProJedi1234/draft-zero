@@ -1,5 +1,6 @@
 import "server-only"
 
+import { once } from "node:events"
 import { liveCardsIo, runCardsStep, type CardsIo } from "@/lib/generation/cards"
 import { mapOpenRouterError } from "@/lib/generation/openrouter"
 import {
@@ -15,6 +16,7 @@ interface PostTurnIo {
 }
 
 interface Queue {
+  drained: AbortController
   cards: { entryId: string; retried: boolean } | null
   world: WorldWork
 }
@@ -24,6 +26,17 @@ const globalPostTurn = globalThis as unknown as {
 }
 const queues = (globalPostTurn.__draftZeroPostTurn ??= new Map())
 const liveIo: PostTurnIo = { cards: liveCardsIo, world: liveWorldIo }
+
+/** Publication is the only producer, so a reserved turn can capture the entire preceding queue. */
+export function pendingPostTurn(storyId: string) {
+  const queue = queues.get(storyId)
+  if (!queue) return undefined
+  return async (signal: AbortSignal) => {
+    const ready = AbortSignal.any([queue.drained.signal, signal])
+    if (!ready.aborted) await once(ready, "abort")
+    signal.throwIfAborted()
+  }
+}
 
 export function schedulePostTurn(storyId: string, entryId: string): void {
   void runPostTurnForStory(storyId, entryId).catch((error) =>
@@ -45,6 +58,7 @@ export async function runPostTurnForStory(
   }
 
   const queue: Queue = {
+    drained: new AbortController(),
     cards: request,
     world: {
       pending: new Set([entryId]),
@@ -75,5 +89,6 @@ export async function runPostTurnForStory(
     }
   } finally {
     queues.delete(storyId)
+    queue.drained.abort()
   }
 }

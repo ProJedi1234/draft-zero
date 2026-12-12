@@ -24,6 +24,7 @@ import {
   reserveRun,
   stopRun,
 } from "@/lib/generation/live"
+import { pendingPostTurn } from "@/lib/generation/post-turn"
 import { listModels } from "@/lib/generation/models"
 import { resolveProfileSettings } from "@/lib/generation/resolve"
 import type { Service } from "@/lib/services/context"
@@ -40,6 +41,8 @@ import {
   endpointForTag,
   type GenerationRequestKind,
   type GenerationSettings,
+  type LorebookEntry,
+  type Story,
 } from "@/lib/types"
 
 // Auxiliary kinds are server-only: clients must not bill calls that leave no passage.
@@ -123,14 +126,17 @@ export const startGeneration: Service<
       touchStory(storyId)
     }
 
-    const [story, lorebookEntries, models, profiles] = await Promise.all([
-      getStory(storyId),
+    const waitForCatchUp = claim.engine ? pendingPostTurn(storyId) : undefined
+    const readLore = () =>
       listLorebookEntries(
         storyId,
         opts.variantGroupId === undefined
           ? undefined
           : { excludingVariantGroupId: opts.variantGroupId }
-      ),
+      )
+    const [story, initialLore, models, profiles] = await Promise.all([
+      getStory(storyId),
+      waitForCatchUp ? [] : readLore(),
       // Cached for an hour in-process, so this is nearly free — see models.ts.
       listModels(),
       listModelProfiles(),
@@ -218,30 +224,6 @@ export const startGeneration: Service<
           profiles.find((profile) => profile.id === story.profileId)?.name ??
           null)
 
-    // A Retry is an ALTERNATIVE to a passage, not a continuation of it, so the
-    // slot being retried is dropped before the context is composed. Leave it in
-    // and the model is handed a story that ends with the very take it is meant to
-    // replace, and dutifully writes what comes next — which then gets stored as a
-    // second take of that same slot, so flipping between takes shows passage N
-    // and passage N+1 instead of two versions of passage N.
-    //
-    // Filtering by slot rather than by row id covers the inactive takes too: they
-    // are not in `story.entries` today, but the rule "this slot is not part of
-    // the story we are asking about" is the one that stays true if that changes.
-    // The old take is still on disk and untouched — this only decides what the
-    // model is shown. Note the seed moves with `entries.length`, and `variant`
-    // (below) is bumped per take on top of that, so successive takes stay
-    // distinct.
-    const storyForContext =
-      opts.variantGroupId === undefined
-        ? story
-        : {
-            ...story,
-            entries: story.entries.filter(
-              (entry) => entry.variantGroupId !== opts.variantGroupId
-            ),
-          }
-
     // The seed's retry ordinal comes from the slot's real takes, not from the
     // pressing tab: a per-device counter cannot see the takes other devices
     // already made, and two "first" retries sharing a seed reproduce the same
@@ -251,27 +233,54 @@ export const startGeneration: Service<
         ? 0
         : await nextTakeVariant(storyId, opts.variantGroupId)
 
-    if (
-      storyForContext.features.world?.enabled &&
-      opts.variantGroupId !== undefined
-    ) {
-      const world = await readWorldData(await getDb(), storyId)
-      storyForContext.world = foldWorld(
-        storyId,
-        world.entries.filter(
-          (entry) => entry.variantGroupId !== opts.variantGroupId
-        ),
+    async function turnInput(story: Story, lorebookEntries: LorebookEntry[]) {
+      // Retry reads the prefix before the outgoing slot, including its clock and cards.
+      const storyForContext =
+        opts.variantGroupId === undefined
+          ? story
+          : {
+              ...story,
+              entries: story.entries.filter(
+                (entry) => entry.variantGroupId !== opts.variantGroupId
+              ),
+            }
+
+      if (
+        storyForContext.features.world?.enabled &&
+        (waitForCatchUp || opts.variantGroupId !== undefined)
+      ) {
+        const world = await readWorldData(await getDb(), storyId)
+        storyForContext.world =
+          opts.variantGroupId === undefined
+            ? world.state
+            : foldWorld(
+                storyId,
+                world.entries.filter(
+                  (entry) => entry.variantGroupId !== opts.variantGroupId
+                ),
+                lorebookEntries,
+                world.patches
+              )
+      }
+
+      const context = composeContext({
+        story: storyForContext,
         lorebookEntries,
-        world.patches
-      )
+        variant,
+        contextWindow: settings.contextWindow,
+      })
+
+      return { context, lorebookEntries }
     }
 
-    const context = composeContext({
-      story: storyForContext,
-      lorebookEntries,
-      variant,
-      contextWindow: settings.contextWindow,
-    })
+    const input = waitForCatchUp
+      ? {
+          prepareInput: async (signal: AbortSignal) => {
+            await waitForCatchUp(signal)
+            return turnInput(story, await readLore())
+          },
+        }
+      : await turnInput(story, initialLore)
 
     const launched = launchRun({
       storyId,
@@ -283,13 +292,12 @@ export const startGeneration: Service<
       removingEntryIds: opts.removingEntryIds ?? [],
       turnId: opts.turnId ?? null,
       variantGroupId: opts.variantGroupId,
-      context,
+      ...input,
       settings,
       profileName,
       agent: claim.engine
         ? {
             storyTitle: story.title,
-            lorebookEntries,
             modules: claim.modules,
             settings: agentSettings(settings, claim.engine.agentModelId),
           }

@@ -26,6 +26,8 @@ Agent rounds share a per-run spend collector with the narrator. Set `STORY_AGENT
 
 Engine turns offer `story_observation_context` and `story_observe` after narration when automatic cards, Living World or atmosphere need work. The context tool returns passage-specific card and NPC inputs. The observation tool accepts the enabled sections and the server validates them against the passage that will publish. Card creation and revisions settle before the world patch, so a newly created character can receive its first thought and memory in the same scene. Settings continue to govern eligible cards, characters, cadence and auto tint. The agent uses the strictest retention requirement of its active jobs.
 
+If a previous passage still has cards or Living World work in flight, the next engine turn registers immediately and waits for that story’s queue before reading its narration and module inputs. Stop during this wait ends the run before its first provider request.
+
 A successful observation commits with the passage. World and cards share one fallback decision. Atmosphere has its own. Missing, late or stale observations leave the corresponding work to its existing background provider after publication. The server logs the affected run, feature and reason. A stopped or interrupted narrator uses the surviving partial passage. An unpublished passage has no fallback work. Rolling recap keeps its own scheduler on every published turn.
 
 When a turn has active installed modules, `character_lookup` searches the current story's enabled character cards by name in the pre-turn snapshot. It returns up to eight IDs and names, preferring exact matches. Retry excludes the outgoing take. The agent can pass an unambiguous ID to a module tool.
