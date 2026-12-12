@@ -226,6 +226,7 @@ export async function updateStoryMeta(
     return row
   }
   const featuresPatch = patch.features
+  const enginePatch = featuresPatch?.engine
   const updated =
     featuresPatch === undefined
       ? await update(db)
@@ -247,6 +248,16 @@ export async function updateStoryMeta(
               featuresPatch.cards === undefined
                 ? current.cards
                 : { ...current.cards, ...featuresPatch.cards },
+            engine:
+              enginePatch === undefined
+                ? current.engine
+                : {
+                    enabled: enginePatch.enabled ?? current.engine?.enabled,
+                    agentModelId:
+                      enginePatch.agentModelId === undefined
+                        ? current.engine?.agentModelId
+                        : enginePatch.agentModelId,
+                  },
           })
           if (merged.cards?.enabled && !current.cards?.enabled) {
             values.cardsSincePosition = (await nextStoryPosition(tx, id)) - 1
