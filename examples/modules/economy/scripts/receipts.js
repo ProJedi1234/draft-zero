@@ -21,7 +21,7 @@ function run(input) {
   if (!receipts.length) return { result: "" }
   return {
     result:
-      "Trade this turn (narrate exactly this; nothing else changed hands): " +
+      "Purchases this turn (narrate exactly these; no other purchase happened): " +
       receipts.map((r) => r.text).join("; ") +
       ".",
   }

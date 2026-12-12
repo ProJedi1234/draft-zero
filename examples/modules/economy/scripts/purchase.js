@@ -139,7 +139,11 @@ function run(input) {
     address: { scope: "module", key: "ledger" },
     value: [...ledger, entry].slice(-LEDGER_LIMIT),
   })
-  const receipt = `${recipient ? "Gave" : "Bought"} ${quantity} × ${item.name} for ${total} ${CATALOG.currency}`
+  const receipt =
+    `${recipient ? "Gave" : "Bought"} ${quantity} × ${item.name} for ${total} ${CATALOG.currency}`.slice(
+      0,
+      200
+    )
   const receipts = read(input, "module", "receipts") || []
   ops.push({
     type: "set",

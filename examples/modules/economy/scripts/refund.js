@@ -74,7 +74,10 @@ function run(input) {
             ? {
                 ...r,
                 refundable: false,
-                text: `Returned ${r.text.replace(/^Bought /, "")}; the money was paid back`,
+                text: `Returned ${r.text.replace(/^Bought /, "")}; the money was paid back`.slice(
+                  0,
+                  200
+                ),
               }
             : r
         ),
