@@ -1,0 +1,118 @@
+import { z } from "zod"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+
+import { closeDb, getDb, migrateOnce } from "./harness"
+
+const { persistGeneratedEntry } = await import("@/lib/db/entry-writes")
+const { getStory, listStoryRecords } = await import("@/lib/db/queries")
+const { prepareAtmosphere } =
+  await import("@/lib/generation/engine/first-party/atmosphere")
+const { openEngineStateRun } = await import("@/lib/generation/engine/state")
+const { NO_ORIGIN } = await import("@/lib/services/context")
+const { redoStoryOp, undoStoryOp } = await import("@/lib/services/history")
+const { createStory, setStoryTintAuto, updateStoryMeta, updateStoryTint } =
+  await import("@/lib/services/stories")
+
+beforeAll(migrateOnce)
+afterAll(closeDb)
+
+test("checks count on the active take and manual tint survives its history", async () => {
+  const db = await getDb()
+  const story = await createStory({ title: "Atmosphere fixture" }, NO_ORIGIN)
+  if (!story.ok) throw new Error(story.error)
+  const { id: storyId } = story.data
+  const enabled = await updateStoryMeta(
+    { id: storyId, patch: { features: { engine: { enabled: true } } } },
+    NO_ORIGIN
+  )
+  expect(enabled.ok).toBe(true)
+
+  async function publishTint(
+    passage: string,
+    choice: string,
+    retryVariantGroupId?: string
+  ) {
+    const atmosphere = await prepareAtmosphere(storyId, retryVariantGroupId)
+    if (!atmosphere) throw new Error("Atmosphere check wasn't due")
+    expect(atmosphere.propose(passage, choice).ok).toBe(true)
+    const entryId = crypto.randomUUID()
+    const state = await openEngineStateRun(db, {
+      storyId,
+      runId: entryId,
+      retryVariantGroupId,
+      fields: [
+        {
+          moduleId: "journal",
+          scope: "module",
+          key: "note",
+          schema: z.string(),
+        },
+      ],
+    })
+    const staged = state.begin()
+    const note = staged.forModule("journal")
+    expect(
+      note.stage([
+        {
+          type: "set",
+          address: { scope: "module", key: "note" },
+          value: "!atmosphere\u0000",
+        },
+      ]).ok
+    ).toBe(true)
+    expect(staged.commit().ok).toBe(true)
+    const published = await persistGeneratedEntry(storyId, passage, {
+      entryId,
+      variantGroupId: retryVariantGroupId,
+      async commitEffects(tx, anchor) {
+        await state.commit(tx, anchor)
+        expect(await atmosphere.commit(tx, { entryId, passage })).toBeFunction()
+      },
+    })
+    if (!published.ok) throw new Error(published.error)
+    return published.data.entry
+  }
+
+  const first = await publishTint("The bay held its breath.", "lagoon")
+  expect(await prepareAtmosphere(storyId)).toBeNull()
+  await publishTint(
+    "The coals burned through the night.",
+    "ember",
+    first.variantGroupId
+  )
+  expect((await getStory(storyId))?.tintHue).toBe(25)
+  expect((await listStoryRecords({ storyId }))[0]?.row.tintHue).toBe(25)
+
+  expect((await undoStoryOp({ storyId }, NO_ORIGIN)).ok).toBe(true)
+  expect((await getStory(storyId))?.tintHue).toBe(200)
+  expect((await redoStoryOp({ storyId }, NO_ORIGIN)).ok).toBe(true)
+  expect((await getStory(storyId))?.tintHue).toBe(25)
+
+  const pinned = await setStoryTintAuto({ id: storyId, auto: false }, NO_ORIGIN)
+  expect(pinned.ok && pinned.data.record.tintHue).toBe(25)
+  expect(await prepareAtmosphere(storyId)).toBeNull()
+  expect((await undoStoryOp({ storyId }, NO_ORIGIN)).ok).toBe(true)
+  expect((await getStory(storyId))?.tintHue).toBe(25)
+  const automatic = await setStoryTintAuto(
+    { id: storyId, auto: true },
+    NO_ORIGIN
+  )
+  expect(automatic.ok && automatic.data.record.tintHue).toBe(25)
+  expect((await getStory(storyId))?.tintHue).toBe(25)
+
+  await publishTint("The harbour disappeared into darkness.", "abyss")
+  const disabled = await updateStoryMeta(
+    { id: storyId, patch: { features: { engine: { enabled: false } } } },
+    NO_ORIGIN
+  )
+  expect(disabled.ok && disabled.data.record.tintHue).toBe(255)
+  expect(
+    (await updateStoryTint({ id: storyId, patch: { hue: 60 } }, NO_ORIGIN)).ok
+  ).toBe(true)
+  const reenabled = await updateStoryMeta(
+    { id: storyId, patch: { features: { engine: { enabled: true } } } },
+    NO_ORIGIN
+  )
+  expect(reenabled.ok && reenabled.data.record.tintHue).toBe(60)
+  expect((await getStory(storyId))?.tintHue).toBe(60)
+})

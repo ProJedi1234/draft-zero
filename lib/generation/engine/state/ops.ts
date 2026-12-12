@@ -83,7 +83,7 @@ const ownedOps = z
     entityIncarnation: z.uuid().optional(),
   })
   .array()
-  .max(MAX_OPS)
+  .max(MAX_OPS + 1) // The server may append one private atmosphere check.
 
 export type StateOp = z.output<typeof op>
 export type StateAddress = StateOp["address"]
