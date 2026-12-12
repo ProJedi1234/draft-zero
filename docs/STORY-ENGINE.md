@@ -39,6 +39,7 @@ Story library snapshots read version, count and tint together. Full and delta re
 - Module scripts run in the QuickJS sandbox in `lib/generation/engine/sandbox` when the server sets `STORY_MODULE_SCRIPTS=quickjs`. Its README holds the author contract and limits. The live run retains ownership of streaming, cancellation, and the database transaction.
 - MCP authoring is in place. See [Authoring over MCP](#authoring-over-mcp).
 - Pilot packages can use the production HTTP fixture in `tests/integration/module-turn.e2e.ts` to exercise installation, discovery, a required operation, replay and take history with a controlled local model. After building the app, point `DRAFT_ZERO_TEST_DATABASE_URL` at a throwaway database ending in `_test` and run `bun test ./tests/integration/module-turn.e2e.ts`.
+- `tests/integration/gameplay.e2e.ts` plays the reference modules on the same fixture: character lookup into a gift, the Living World clock against the body, and a synthetic 2,175-card imported story with the engine off and on. It prints fixed-provider timings and token counts, which measure engine overhead, not model quality.
 
 ## Authoring over MCP
 

@@ -2,11 +2,11 @@
 
 Three installable modules that show what a story module can own. Each folder packs into one manifest that `installModule` accepts. They work alone or together.
 
-| Module          | Owns                                                                   | State                                                       | Talks to                                                 |
-| --------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------- |
-| `economy`       | Purse, pack, purchases, refunds, income                                | `purse`, `holdings` (story); `ledger`, `receipts` (private) | Emits `economy.purchased`, `economy.consumed`            |
-| `physiology`    | Hunger, thirst, fatigue, warmth, surroundings                          | `body`, `environment` (story)                               | Hears both economy topics; reads finish `minutesElapsed` |
-| `relationships` | Trust, affection, gifts and the last notable moment for each character | `bond` (entity, keyed by lorebook id)                       | Hears `economy.purchased` gifts                          |
+| Module          | Owns                                                                   | State                                                                          | Talks to                                                 |
+| --------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `economy`       | Purse, pack, purchases, refunds, income                                | `purse`, `holdings` (story); `gifted` (entity); `ledger`, `receipts` (private) | Emits `economy.purchased`, `economy.consumed`            |
+| `physiology`    | Hunger, thirst, fatigue, warmth, surroundings                          | `body`, `environment` (story)                                                  | Hears both economy topics; reads finish `minutesElapsed` |
+| `relationships` | Trust, affection, gifts and the last notable moment for each character | `bond` (entity, keyed by lorebook id)                                          | Hears `economy.purchased` gifts                          |
 
 ## Requirements
 
@@ -48,6 +48,7 @@ await installModule(
 - `purchase` takes an agent-chosen `ref`. Refs are normalised to lowercase words joined by hyphens.
 - The same ref with the same item, quantity and recipient returns `duplicate: true` and the original transaction. Nothing is charged again, so retrying a call after a timeout is safe.
 - The same ref with different arguments returns `declined: "ref_reused"`. A genuinely separate purchase needs a new ref.
+- A gift records itself as `gifted` on the recipient's entity. A recipient that is not a live lorebook card, such as a bare name, fails that write, so nothing is charged and no event is sent.
 - The ledger keeps the 24 most recent transactions. A ref older than that can be used again.
 - A short purse returns `declined: "insufficient_funds"` with the total and the purse. Nothing changes and no event is sent.
 - `receive` follows the same ref rules, comparing the amount and source.
@@ -63,7 +64,7 @@ Module state commits with its passage. A retry opens the state from before the s
 Each subscriber runs in a child transaction of the call that emitted the event. A subscriber failure drops only its own writes. The purchase stands, and the failure appears in the run's diagnostics.
 
 - A meal, a drink at the bar, or `consume` moves each need by at most 60 per event, whatever the payload says. A meal bought for another character feeds nobody.
-- A gift raises the recipient's affection by 2 plus a quarter of what it cost (rounded down), at most 10, and counts the gift. A recipient that is not a live lorebook card gets nothing, and the purchase still stands.
+- A gift raises the recipient's affection by 2 plus a quarter of what it cost (rounded down), at most 10, and counts the gift.
 - `record` moves trust and affection by a fixed amount per kind of interaction, at most 15 per call.
 
 ### Time

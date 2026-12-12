@@ -101,6 +101,33 @@
       }
     },
     {
+      "key": "gifted",
+      "scope": "entity",
+      "description": "The last gift the player bought for this character, keyed by lorebook id. A recipient outside the live lore cannot hold it, so such a gift is refused before anything is charged.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "item": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999
+          }
+        },
+        "required": ["ref", "item", "qty"],
+        "additionalProperties": false
+      }
+    },
+    {
       "key": "ledger",
       "scope": "module",
       "description": "The 24 most recent transactions, keyed by ref.",
