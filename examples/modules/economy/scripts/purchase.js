@@ -133,7 +133,14 @@ function run(input) {
     total,
     status: "settled",
   }
-  if (recipient) entry.recipient = recipient
+  if (recipient) {
+    entry.recipient = recipient
+    ops.push({
+      type: "set",
+      address: { scope: "entity", entityId: recipient, key: "gifted" },
+      value: { ref, item: item.id, qty: quantity },
+    })
+  }
   ops.push({
     type: "set",
     address: { scope: "module", key: "ledger" },

@@ -361,6 +361,33 @@ test("a gift warms its recipient by a capped amount and never enters the pack", 
   expect(t.cell("physiology", "body")).toBeUndefined()
 })
 
+test("a gift to anyone outside the live lore is refused before it charges", async () => {
+  const t = turn()
+  const gift = await t.call("economy__purchase", {
+    ref: "ribbon-mara",
+    item: "something pretty",
+    recipient: "Mara",
+  })
+  expect(gift).toEqual({ error: "The state entity is outside the live lore." })
+  expect(t.overlay.pending()).toEqual([])
+  expect(t.cell("economy", "purse")).toBeUndefined()
+  const { direction } = await t.publish()
+  expect(direction ?? "").not.toContain("Silk ribbon")
+
+  const next = turn()
+  const kept = await next.call("economy__purchase", {
+    ref: "ribbon-mara",
+    item: "something pretty",
+    recipient: MARA,
+  })
+  expect(kept.settled).toMatchObject({ ref: "ribbon-mara", recipient: MARA })
+  expect(next.cell("economy", "gifted", MARA)).toEqual({
+    ref: "ribbon-mara",
+    item: "ribbon",
+    qty: 1,
+  })
+})
+
 test("relationship records persist per character and stay bounded", async () => {
   const t = turn()
   const betrayed = await t.call("relationships__record", {

@@ -1,7 +1,13 @@
 // An Ollama HTTP fixture shared by service tests and local app verification.
-interface DirectorRequest {
+export interface DirectorRequest {
+  model?: string
   messages: { role: string; content: string; tool_name?: string }[]
   tools?: { function: { name: string } }[]
+}
+
+export interface EngineHostOptions {
+  /** Answers a chat request for any model other than director and narrator. */
+  background?: (request: DirectorRequest) => unknown
 }
 
 export function engineHost(
@@ -9,9 +15,14 @@ export function engineHost(
   direct?: (
     request: DirectorRequest
   ) => { name: string; arguments: Record<string, unknown> }[],
-  beforeNarration?: () => Promise<void>
+  beforeNarration?: () => Promise<void>,
+  options: EngineHostOptions = {}
 ) {
-  const fault = { interruptNarration: false }
+  const fault: {
+    interruptNarration: boolean
+    /** Streams the first chunk, then waits for this before finishing. */
+    holdNarration?: Promise<void>
+  } = { interruptNarration: false }
   const models: string[] = []
   const outputPassages: string[] = []
   const narratorPrompts: string[] = []
@@ -27,6 +38,7 @@ export function engineHost(
               { name: "director" },
               { name: "narrator" },
               { name: "cloud-alias" },
+              ...(options.background ? [{ name: "world" }] : []),
             ],
           })
         case "/api/version":
@@ -47,24 +59,42 @@ export function engineHost(
           if (body.model === "narrator" && body.stream) {
             narratorPrompts.push(JSON.stringify(body.messages))
             await beforeNarration?.()
+            const [first, last] = [
+              { message: { content: "The skiff turned. " } },
+              fault.interruptNarration
+                ? { done: false }
+                : {
+                    message: { content: "A bell rang." },
+                    done: true,
+                    prompt_eval_count: 9,
+                    eval_count: 6,
+                  },
+            ].map((row) => JSON.stringify(row))
+            const hold = fault.holdNarration
+            if (!hold) return new Response(first + "\n" + last)
+            const encode = (line: string) =>
+              new TextEncoder().encode(line + "\n")
             return new Response(
-              [
-                { message: { content: "The skiff turned. " } },
-                fault.interruptNarration
-                  ? { done: false }
-                  : {
-                      message: { content: "A bell rang." },
-                      done: true,
-                      prompt_eval_count: 9,
-                      eval_count: 6,
-                    },
-              ]
-                .map((row) => JSON.stringify(row))
-                .join("\n")
+              new ReadableStream({
+                async start(controller) {
+                  controller.enqueue(encode(first))
+                  await hold
+                  try {
+                    controller.enqueue(encode(last))
+                    controller.close()
+                  } catch {
+                    // Stop already cancelled the stream.
+                  }
+                },
+              })
             )
           }
-          if (body.model !== "director")
-            return new Response(null, { status: 400 })
+          if (body.model !== "director") {
+            const answer = options.background?.(body)
+            return answer === undefined
+              ? new Response(null, { status: 400 })
+              : Response.json(answer)
+          }
           if (direct) {
             const calls = direct(body)
             return Response.json({
