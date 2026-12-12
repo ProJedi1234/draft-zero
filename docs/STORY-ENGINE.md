@@ -25,6 +25,6 @@ Agent rounds share a per-run spend collector with the narrator. Set `STORY_AGENT
 ## Phase 4 integration points
 
 - Builtin migration should move each existing post-turn responsibility to one owner. Today `finishRun` schedules cards/world, summary and atmosphere after a successful publication. Disable the corresponding legacy scheduler when a migrated module takes ownership.
-- A sandbox host belongs behind the runtime's script binding interface. Return bounded results and staged effects through the invocation context. The live run retains ownership of streaming, cancellation, and the database transaction.
+- Module scripts run in the QuickJS sandbox in `lib/generation/engine/sandbox` when the server sets `STORY_MODULE_SCRIPTS=quickjs`. Its README holds the author contract and limits. The live run retains ownership of streaming, cancellation, and the database transaction.
 - MCP authoring tools should use the validated installation service in `lib/generation/engine/modules/service.ts`. It serializes writes, checks dependencies and publishes sync. The service also exposes resolution issues for authors.
 - Pilot packages can use the production HTTP fixture in `tests/integration/module-turn.e2e.ts` to exercise installation, discovery, a required operation, replay and take history with a controlled local model. After building the app, point `DRAFT_ZERO_TEST_DATABASE_URL` at a throwaway database ending in `_test` and run `bun test ./tests/integration/module-turn.e2e.ts`.

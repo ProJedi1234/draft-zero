@@ -64,4 +64,4 @@ A required hook fails closed. A refusal, timeout, exhausted budget, or unmet con
 
 ## Scripts
 
-`ScriptHost.run` receives plain JSON (arguments, the module's readable cells, the event, the passage) and returns `{ result, ops?, events? }`. Its ops and events go through the same transaction and permission checks as a builtin's. Production passes no host, so script tools and hooks stay unbound and are reported as `script_unavailable`.
+`ScriptHost.run` receives plain JSON (arguments, the module's readable cells, the event, the passage) and returns `{ result, ops?, events? }`. Its ops and events go through the same transaction and permission checks as a builtin's. Production passes the QuickJS sandbox from [`../sandbox`](../sandbox/README.md) when `STORY_MODULE_SCRIPTS=quickjs`. Otherwise it passes no host, so script tools and hooks stay unbound and are reported as `script_unavailable`.

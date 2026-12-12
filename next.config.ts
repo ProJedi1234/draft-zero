@@ -1,6 +1,12 @@
 import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
+  // The module script sandbox's engine embeds its WebAssembly in a string that
+  // minification corrupts, so Node loads these from node_modules unbundled.
+  serverExternalPackages: [
+    "quickjs-emscripten-core",
+    "@jitl/quickjs-singlefile-cjs-release-sync",
+  ],
   experimental: {
     // Server Actions default to a 1MB request body, which is generous for the
     // two JSON importers and far too small for the third: an AI Dungeon backup
