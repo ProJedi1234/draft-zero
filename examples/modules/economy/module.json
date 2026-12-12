@@ -1,0 +1,359 @@
+{
+  "schemaVersion": 1,
+  "id": "economy",
+  "version": "1.0.0",
+  "name": "Coin and trade",
+  "description": "Tracks the player's purse and pack, and settles purchases, refunds and income exactly once per ref.\nPrices come from catalog.json. Settled purchases announce themselves to other modules on economy.purchased and economy.consumed.",
+  "permissions": [
+    "state.read",
+    "state.write",
+    "events.emit",
+    "narration.direct"
+  ],
+  "resources": [
+    {
+      "path": "catalog.json",
+      "mediaType": "application/json",
+      "file": "catalog.json"
+    }
+  ],
+  "skills": [
+    {
+      "id": "purchases",
+      "name": "Settling purchases",
+      "description": "How to turn a loosely worded request to buy something into one charge.",
+      "file": "skills/purchases.md"
+    }
+  ],
+  "scripts": [
+    {
+      "id": "purchase",
+      "runtime": "javascript",
+      "entry": "scripts/purchase.js",
+      "permissions": ["state.read", "state.write", "events.emit"]
+    },
+    {
+      "id": "refund",
+      "runtime": "javascript",
+      "entry": "scripts/refund.js",
+      "permissions": ["state.read", "state.write"]
+    },
+    {
+      "id": "receive",
+      "runtime": "javascript",
+      "entry": "scripts/receive.js",
+      "permissions": ["state.read", "state.write"]
+    },
+    {
+      "id": "consume",
+      "runtime": "javascript",
+      "entry": "scripts/consume.js",
+      "permissions": ["state.read", "state.write", "events.emit"]
+    },
+    {
+      "id": "wallet",
+      "runtime": "javascript",
+      "entry": "scripts/wallet.js",
+      "permissions": ["state.read"]
+    },
+    {
+      "id": "receipts",
+      "runtime": "javascript",
+      "entry": "scripts/receipts.js",
+      "permissions": ["state.read", "state.write", "narration.direct"]
+    }
+  ],
+  "state": [
+    {
+      "key": "purse",
+      "scope": "story",
+      "description": "Coins the player carries. Absent means the catalog's starting purse.",
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    },
+    {
+      "key": "holdings",
+      "scope": "story",
+      "description": "Catalog items the player carries.",
+      "schema": {
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "object",
+          "properties": {
+            "item": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "qty": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            }
+          },
+          "required": ["item", "qty"],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "key": "ledger",
+      "scope": "module",
+      "description": "The 24 most recent transactions, keyed by ref.",
+      "schema": {
+        "type": "array",
+        "maxItems": 24,
+        "items": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "kind": {
+              "type": "string",
+              "enum": ["purchase", "income"]
+            },
+            "item": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "qty": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "status": {
+              "type": "string",
+              "enum": ["settled", "refunded"]
+            },
+            "recipient": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": ["ref", "kind", "item", "qty", "total", "status"],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "key": "receipts",
+      "scope": "module",
+      "description": "What settled this turn, for the narrator.",
+      "schema": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "item": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "refundable": {
+              "type": "boolean"
+            }
+          },
+          "required": ["ref", "item", "text", "refundable"],
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "wallet",
+      "description": "Show the purse, what the player carries, and the last few transactions with their refs.",
+      "stages": ["input", "output"],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "permissions": ["state.read"],
+      "handler": {
+        "kind": "script",
+        "script": "wallet"
+      }
+    },
+    {
+      "name": "price_list",
+      "description": "Read the catalog: every item's id, name, price, category and the everyday words players use for it.",
+      "stages": ["input"],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "permissions": [],
+      "handler": {
+        "kind": "builtin",
+        "name": "resource.read"
+      },
+      "config": {
+        "path": "catalog.json"
+      }
+    },
+    {
+      "name": "purchase",
+      "description": "Buy a catalog item at its listed price. One call per purchase intent, with a ref that is new for this story. Repeating a ref never charges twice. Declines when the purse is short or the item is unknown. Pass recipient (a lorebook character id) to hand it over as a gift.",
+      "stages": ["input"],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "description": "A short slug unique to this purchase, such as bread-market-2."
+          },
+          "item": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "description": "Catalog id, name or alias."
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "recipient": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Lorebook id of the character receiving it as a gift."
+          }
+        },
+        "required": ["ref", "item"],
+        "additionalProperties": false
+      },
+      "permissions": ["state.read", "state.write", "events.emit"],
+      "handler": {
+        "kind": "script",
+        "script": "purchase"
+      }
+    },
+    {
+      "name": "refund",
+      "description": "Take back a purchase made this turn, by its ref, while the goods are still in the pack. Refunding twice pays back once.",
+      "stages": ["input"],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          }
+        },
+        "required": ["ref"],
+        "additionalProperties": false
+      },
+      "permissions": ["state.read", "state.write"],
+      "handler": {
+        "kind": "script",
+        "script": "refund"
+      }
+    },
+    {
+      "name": "receive",
+      "description": "Add coins the player earns or is paid, once per ref.",
+      "stages": ["input"],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 48
+          }
+        },
+        "required": ["ref", "amount"],
+        "additionalProperties": false
+      },
+      "permissions": ["state.read", "state.write"],
+      "handler": {
+        "kind": "script",
+        "script": "receive"
+      }
+    },
+    {
+      "name": "consume",
+      "description": "Eat or drink a carried item, such as bread, rations or a waterskin.",
+      "stages": ["input"],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "required": ["item"],
+        "additionalProperties": false
+      },
+      "permissions": ["state.read", "state.write", "events.emit"],
+      "handler": {
+        "kind": "script",
+        "script": "consume"
+      }
+    }
+  ],
+  "hooks": [
+    {
+      "id": "clear_receipts",
+      "event": "turn.start",
+      "target": {
+        "kind": "script",
+        "script": "receipts"
+      },
+      "permissions": ["state.read", "state.write"]
+    },
+    {
+      "id": "report_receipts",
+      "event": "turn.beforeWrite",
+      "target": {
+        "kind": "script",
+        "script": "receipts"
+      },
+      "permissions": ["state.read", "narration.direct"]
+    }
+  ]
+}

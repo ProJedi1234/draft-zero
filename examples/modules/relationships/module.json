@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "id": "relationships",
+  "version": "1.0.0",
+  "name": "Bonds",
+  "description": "Remembers how each lorebook character feels about the player: trust, affection, gifts received and the last thing that mattered.\nThe record follows the character's lorebook card through undo, retries and duplication.",
+  "permissions": ["state.read", "state.write"],
+  "resources": [
+    {
+      "path": "interactions.json",
+      "mediaType": "application/json",
+      "file": "interactions.json"
+    }
+  ],
+  "skills": [
+    {
+      "id": "bonds",
+      "name": "Recording what passes between people",
+      "description": "When to record an interaction and how to address a character.",
+      "file": "skills/bonds.md"
+    }
+  ],
+  "scripts": [
+    {
+      "id": "interact",
+      "runtime": "javascript",
+      "entry": "scripts/interact.js",
+      "permissions": ["state.read", "state.write"]
+    },
+    {
+      "id": "gift",
+      "runtime": "javascript",
+      "entry": "scripts/gift.js",
+      "permissions": ["state.read", "state.write"]
+    }
+  ],
+  "state": [
+    {
+      "key": "bond",
+      "scope": "entity",
+      "description": "One character's feelings toward the player, from -100 to 100.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "trust": { "type": "integer", "minimum": -100, "maximum": 100 },
+          "affection": { "type": "integer", "minimum": -100, "maximum": 100 },
+          "gifts": { "type": "integer", "minimum": 0, "maximum": 1000 },
+          "last": { "type": "string", "maxLength": 160 }
+        },
+        "required": ["trust", "affection"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "bonds",
+      "description": "List every character with a recorded bond, by lorebook id, with trust, affection, gifts and the last notable interaction.",
+      "stages": ["input", "output"],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "permissions": ["state.read"],
+      "handler": { "kind": "builtin", "name": "state.read" },
+      "config": { "keys": ["bond"] }
+    },
+    {
+      "name": "record",
+      "description": "Record one meaningful interaction between the player and a character. The kind sets how trust and affection move; intensity 2 or 3 is for a big moment.",
+      "stages": ["input", "output"],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "character": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The character's lorebook id."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "kindness",
+              "help",
+              "keep_promise",
+              "flirt",
+              "argue",
+              "insult",
+              "break_promise",
+              "betray"
+            ]
+          },
+          "intensity": { "type": "integer", "minimum": 1, "maximum": 3 },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "What happened, in a few words."
+          }
+        },
+        "required": ["character", "kind"],
+        "additionalProperties": false
+      },
+      "permissions": ["state.read", "state.write"],
+      "handler": { "kind": "script", "script": "interact" }
+    }
+  ],
+  "hooks": [
+    {
+      "id": "received_gift",
+      "event": "module.event",
+      "topic": "economy.purchased",
+      "from": "economy",
+      "target": { "kind": "script", "script": "gift" },
+      "permissions": ["state.read", "state.write"]
+    }
+  ]
+}
