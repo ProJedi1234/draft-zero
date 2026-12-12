@@ -313,6 +313,7 @@ function createPool() {
   return {
     /** Starts a worker if none runs, then waits until one has loaded the engine. */
     async warm(signal?: AbortSignal) {
+      signal?.throwIfAborted()
       if (slots.length === 0) spawn()
       const ready = Promise.any(slots.map((s) => s.ready)).catch((error) => {
         throw new Error("The script sandbox failed to start.", {
@@ -320,7 +321,8 @@ function createPool() {
         })
       })
       if (!signal) return ready
-      signal.throwIfAborted()
+      // Stop may win the race, and a later startup failure has no one left to hear it.
+      ready.catch(() => {})
       const stopped = Promise.withResolvers<never>()
       const stop = () => stopped.reject(signal.reason)
       signal.addEventListener("abort", stop, { once: true })
