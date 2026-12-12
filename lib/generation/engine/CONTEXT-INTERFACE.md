@@ -44,5 +44,5 @@ Pass the same `maxPromptChars` to `engineMessages` and to `createAgentRound`. A 
 ## Phase 3 follow-ups
 
 - Narrator rounds can be recorded with `role: "narrator"`, but `openRouterUsage` drops `promptTokensDetails.cacheWriteTokens`. Carrying it needs a change in `lib/generation/openrouter.ts`.
-- `turn.ts` offers `story_write` only in the input stage. Changing the tool set between stages breaks the cached prefix, because tools come before messages. A stable tool list would keep it, and the turn loop already refuses calls outside their stage.
+- `turn.ts` offers `story_write` only in the input stage. Changing the tool set between stages breaks the cached prefix, because tools come before messages. Skills bound mid-turn (#255) change it too. A stable tool list would keep the prefix, and the turn loop already refuses calls outside their stage.
 - Persisting cache writes needs a ledger column, which belongs to storage.
