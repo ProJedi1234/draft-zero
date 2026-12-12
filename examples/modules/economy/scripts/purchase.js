@@ -98,7 +98,7 @@ function run(input) {
       currency: CATALOG.currency,
     })
 
-  const consumed = Boolean(item.consumeOnPurchase)
+  const consumed = Boolean(item.consumeOnPurchase) && !recipient
   const ops = [
     {
       type: "set",
@@ -144,7 +144,7 @@ function run(input) {
   ops.push({
     type: "set",
     address: { scope: "module", key: "receipts" },
-    value: [...receipts, receipt].slice(-RECEIPT_LIMIT),
+    value: [...receipts, { ref, text: receipt }].slice(-RECEIPT_LIMIT),
   })
 
   const payload = {

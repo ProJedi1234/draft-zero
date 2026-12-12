@@ -23,7 +23,10 @@ function run(input) {
       -RATES.maxNourishDelta,
       Math.min(RATES.maxNourishDelta, delta * qty)
     )
-    next[need] = Math.max(0, Math.min(100, Math.round(body[need] + bounded)))
+    next[need] = Math.max(
+      0,
+      Math.min(100, Math.round((body[need] + bounded) * 100) / 100)
+    )
   }
   return {
     result: JSON.stringify({ body: next }),

@@ -10,8 +10,9 @@ function read(input, scope, key) {
   return undefined
 }
 
+// Two decimals, so a few minutes a turn still add up without unbounded floats.
 function clamp(value) {
-  return Math.max(0, Math.min(100, Math.round(value)))
+  return Math.max(0, Math.min(100, Math.round(value * 100) / 100))
 }
 
 function run(input) {
@@ -45,16 +46,10 @@ function run(input) {
     ),
     warmth: clamp(body.warmth + Math.sign(target - body.warmth) * drift),
   }
-  const clock = read(input, "module", "clock") || 0
   return {
     result: JSON.stringify({ minutes, body: next }),
     ops: [
       { type: "set", address: { scope: "story", key: "body" }, value: next },
-      {
-        type: "set",
-        address: { scope: "module", key: "clock" },
-        value: clock + Math.round(minutes),
-      },
     ],
   }
 }

@@ -42,10 +42,11 @@ function run(input) {
     }
   return {
     result: JSON.stringify({
-      body,
+      body: Object.fromEntries(
+        Object.entries(body).map(([need, value]) => [need, Math.round(value)])
+      ),
       environment,
       feeling,
-      minutesTracked: read(input, "module", "clock") || 0,
     }),
   }
 }

@@ -19,7 +19,10 @@ function run(input) {
   const ledger = read(input, "module", "ledger") || []
   const prior = ledger.find((e) => e.ref === ref)
   if (prior) {
-    const same = prior.kind === "income" && prior.total === amount
+    const same =
+      prior.kind === "income" &&
+      prior.total === amount &&
+      prior.item === String(source || "").slice(0, 48)
     return {
       result: JSON.stringify(
         same

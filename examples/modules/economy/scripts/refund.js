@@ -27,6 +27,9 @@ function run(input) {
       message: "Already refunded. Nothing was paid back again.",
       transaction: entry,
     })
+  const receipts = read(input, "module", "receipts") || []
+  if (!receipts.some((r) => r.ref === ref))
+    return reply({ declined: "not_this_turn", transaction: entry })
   if (entry.recipient)
     return reply({ declined: "already_given", transaction: entry })
 
@@ -62,6 +65,11 @@ function run(input) {
         type: "set",
         address: { scope: "module", key: "ledger" },
         value: ledger,
+      },
+      {
+        type: "set",
+        address: { scope: "module", key: "receipts" },
+        value: receipts.filter((r) => r.ref !== ref),
       },
     ],
   }

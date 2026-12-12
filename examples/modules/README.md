@@ -5,7 +5,7 @@ Three installable modules that show what a story module can own. Each folder pac
 | Module          | Owns                                                                   | State                                                       | Talks to                                                 |
 | --------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------- |
 | `economy`       | Purse, pack, purchases, refunds, income                                | `purse`, `holdings` (story); `ledger`, `receipts` (private) | Emits `economy.purchased`, `economy.consumed`            |
-| `physiology`    | Hunger, thirst, fatigue, warmth, surroundings                          | `body`, `environment` (story); `clock` (private)            | Hears both economy topics; reads finish `minutesElapsed` |
+| `physiology`    | Hunger, thirst, fatigue, warmth, surroundings                          | `body`, `environment` (story)                               | Hears both economy topics; reads finish `minutesElapsed` |
 | `relationships` | Trust, affection, gifts and the last notable moment for each character | `bond` (entity, keyed by lorebook id)                       | Hears `economy.purchased` gifts                          |
 
 ## Requirements
@@ -50,7 +50,8 @@ await installModule(
 - The same ref with different arguments returns `declined: "ref_reused"`. A genuinely separate purchase needs a new ref.
 - The ledger keeps the 24 most recent transactions. A ref older than that can be used again.
 - A short purse returns `declined: "insufficient_funds"` with the total and the purse. Nothing changes and no event is sent.
-- `refund` and `receive` follow the same ref rules. A refund needs the goods still in the pack.
+- `receive` follows the same ref rules, comparing the amount and source.
+- `refund` takes back a purchase made this turn while the goods are still in the pack. A second refund of the same ref pays nothing. The narrator's list drops a refunded purchase.
 - Every settled purchase is listed for the narrator before it writes. The list clears at the start of the next turn.
 
 ### Retry, undo and replay
@@ -61,13 +62,13 @@ Module state commits with its passage. A retry opens the state from before the s
 
 Each subscriber runs in a child transaction of the call that emitted the event. A subscriber failure drops only its own writes. The purchase stands, and the failure appears in the run's diagnostics.
 
-- A meal, a drink at the bar, or `consume` moves each need by at most 60 per event, whatever the payload says.
+- A meal, a drink at the bar, or `consume` moves each need by at most 60 per event, whatever the payload says. A meal bought for another character feeds nobody.
 - A gift raises the recipient's affection by 2 plus a quarter of what it cost (rounded down), at most 10, and counts the gift. A recipient that is not a live lorebook card gets nothing, and the purchase still stands.
 - `record` moves trust and affection by a fixed amount per kind of interaction, at most 15 per call.
 
 ### Time
 
-`turn.finish` runs once per turn, and its writes commit only with a completed passage. One passage therefore counts its minutes once. An absent or zero `minutesElapsed`, a Stop and a failure all leave the body unchanged. Elapsed time is capped at two days per turn.
+`turn.finish` runs once per turn, and its writes commit only with a completed passage. One passage therefore counts its minutes once. An absent or zero `minutesElapsed`, a Stop and a failure all leave the body unchanged. Elapsed time is capped at two days per turn. Needs keep two decimals, so many short turns add up. The module keeps no clock of its own.
 
 ## Limits to design around
 

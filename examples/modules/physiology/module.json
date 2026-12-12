@@ -49,14 +49,30 @@
     {
       "key": "body",
       "scope": "story",
-      "description": "Needs from 0 to 100. Warmth 50 is comfortable.",
+      "description": "Needs from 0 to 100, kept fractional so short turns add up. Warmth 50 is comfortable.",
       "schema": {
         "type": "object",
         "properties": {
-          "hunger": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "thirst": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "fatigue": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "warmth": { "type": "integer", "minimum": 0, "maximum": 100 }
+          "hunger": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "thirst": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "fatigue": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "warmth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
         },
         "required": ["hunger", "thirst", "fatigue", "warmth"],
         "additionalProperties": false
@@ -73,7 +89,9 @@
             "type": "string",
             "enum": ["mild", "hot", "cold", "freezing", "wet"]
           },
-          "sheltered": { "type": "boolean" },
+          "sheltered": {
+            "type": "boolean"
+          },
           "exertion": {
             "type": "string",
             "enum": ["resting", "sleeping", "light", "heavy"]
@@ -82,12 +100,6 @@
         "required": ["climate", "sheltered", "exertion"],
         "additionalProperties": false
       }
-    },
-    {
-      "key": "clock",
-      "scope": "module",
-      "description": "Minutes this module has counted, for the author's reference.",
-      "schema": { "type": "integer", "minimum": 0, "maximum": 100000000 }
     }
   ],
   "tools": [
@@ -101,7 +113,10 @@
         "additionalProperties": false
       },
       "permissions": ["state.read"],
-      "handler": { "kind": "script", "script": "status" }
+      "handler": {
+        "kind": "script",
+        "script": "status"
+      }
     },
     {
       "name": "set_surroundings",
@@ -117,7 +132,9 @@
                 "type": "string",
                 "enum": ["mild", "hot", "cold", "freezing", "wet"]
               },
-              "sheltered": { "type": "boolean" },
+              "sheltered": {
+                "type": "boolean"
+              },
               "exertion": {
                 "type": "string",
                 "enum": ["resting", "sleeping", "light", "heavy"]
@@ -131,21 +148,32 @@
         "additionalProperties": false
       },
       "permissions": ["state.write"],
-      "handler": { "kind": "builtin", "name": "state.set" },
-      "config": { "key": "environment" }
+      "handler": {
+        "kind": "builtin",
+        "name": "state.set"
+      },
+      "config": {
+        "key": "environment"
+      }
     }
   ],
   "hooks": [
     {
       "id": "elapse",
       "event": "turn.finish",
-      "target": { "kind": "script", "script": "tick" },
+      "target": {
+        "kind": "script",
+        "script": "tick"
+      },
       "permissions": ["state.read", "state.write", "world.read"]
     },
     {
       "id": "describe",
       "event": "turn.beforeWrite",
-      "target": { "kind": "script", "script": "status" },
+      "target": {
+        "kind": "script",
+        "script": "status"
+      },
       "permissions": ["state.read", "narration.direct"]
     },
     {
@@ -153,7 +181,10 @@
       "event": "module.event",
       "topic": "economy.purchased",
       "from": "economy",
-      "target": { "kind": "script", "script": "nourish" },
+      "target": {
+        "kind": "script",
+        "script": "nourish"
+      },
       "permissions": ["state.read", "state.write"]
     },
     {
@@ -161,7 +192,10 @@
       "event": "module.event",
       "topic": "economy.consumed",
       "from": "economy",
-      "target": { "kind": "script", "script": "nourish" },
+      "target": {
+        "kind": "script",
+        "script": "nourish"
+      },
       "permissions": ["state.read", "state.write"]
     }
   ]

@@ -37,22 +37,21 @@ export function packModuleSource(dir: string): ModuleManifestInput {
   })) as NonNullable<ModuleManifestInput["resources"]>
   const byPath = new Map(resources.map((r) => [r.path, r.content]))
 
-  for (const script of source.scripts ?? []) {
-    if (byPath.has(script.entry)) continue
-    const code = text(script.entry).replace(MARKER, (_, path: string) => {
-      const data = byPath.get(path)
-      if (data === undefined)
-        throw new Error(
-          `${script.entry} embeds ${path}, which is not a resource.`
-        )
-      return JSON.stringify(JSON.parse(data))
-    })
-    resources.push({
-      path: script.entry,
-      mediaType: "text/plain",
-      content: code,
-    })
-    byPath.set(script.entry, code)
+  const entries = new Set((source.scripts ?? []).map((s) => s.entry))
+  for (const entry of entries) {
+    const declared = resources.find((r) => r.path === entry)
+    const code = (declared?.content ?? text(entry)).replace(
+      MARKER,
+      (_, path: string) => {
+        const data = byPath.get(path)
+        if (data === undefined)
+          throw new Error(`${entry} embeds ${path}, which is not a resource.`)
+        return JSON.stringify(JSON.parse(data))
+      }
+    )
+    if (declared) declared.content = code
+    else resources.push({ path: entry, mediaType: "text/plain", content: code })
+    byPath.set(entry, code)
   }
 
   const skills = (source.skills ?? []).map(({ file, ...rest }) => ({
@@ -82,6 +81,5 @@ if (import.meta.main) {
     console.error("Usage: bun examples/modules/pack.ts <module folder>")
     process.exit(2)
   }
-  packModule(dir)
-  console.log(JSON.stringify(packModuleSource(dir), null, 2))
+  console.log(JSON.stringify(packModule(dir), null, 2))
 }

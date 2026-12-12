@@ -22,7 +22,7 @@ function run(input) {
   return {
     result:
       "Settled this turn (narrate these and no other purchases as completed): " +
-      receipts.join("; ") +
+      receipts.map((r) => r.text).join("; ") +
       ".",
   }
 }

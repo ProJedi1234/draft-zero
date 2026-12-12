@@ -65,7 +65,7 @@ function turn(
     })
   }
   /** Narrates, finishes, and returns the ops the passage would commit. */
-  async function publish(minutesElapsed?: number) {
+  async function publish() {
     let direction: string | undefined
     await runtime.write(async (d) => {
       direction = d
@@ -73,7 +73,7 @@ function turn(
     })()
     await runtime.finish({ status: "completed", passage: "The market hummed." })
     expect(runtime.readiness()).toEqual({ ready: true })
-    return { direction, ops: [...base, ...overlay.pending()], minutesElapsed }
+    return { direction, ops: [...base, ...overlay.pending()] }
   }
   const cell = (moduleId: string, key: string, entityId?: string) =>
     overlay
@@ -208,14 +208,21 @@ test("one ref charges once; a new ref is a separate purchase", async () => {
   expect(t.cell("economy", "purse")).toBe(34)
   expect(t.cell("economy", "holdings")).toEqual([{ item: "bread", qty: 3 }])
 
-  // A turn offers eight module calls, so the rest happens on the next turn.
-  const settled = await t.publish()
-  const next = turn(settled.ops)
-  const refunded = await next.call("economy__refund", { ref: "bread-3" })
+  const refunded = await t.call("economy__refund", { ref: "bread-3" })
   expect(refunded.purse).toBe(36)
-  const twice = await next.call("economy__refund", { ref: "bread-3" })
+  const twice = await t.call("economy__refund", { ref: "bread-3" })
   expect(twice.duplicate).toBe(true)
-  expect(next.cell("economy", "purse")).toBe(36)
+  expect(t.cell("economy", "purse")).toBe(36)
+  const settled = await t.publish()
+  expect(settled.direction).toContain("Bought 2 × Loaf of bread")
+  expect(settled.direction).not.toContain("Bought 1 × Loaf of bread")
+
+  // A turn offers eight module calls, so the rest happens on the next turn.
+  const next = turn(settled.ops)
+  await next.runtime.start()
+  expect(
+    (await next.call("economy__refund", { ref: "bread-2" })).declined
+  ).toBe("not_this_turn")
 
   const paid = await next.call("economy__receive", {
     ref: "wages-1",
@@ -224,8 +231,13 @@ test("one ref charges once; a new ref is a separate purchase", async () => {
   })
   expect(paid.purse).toBe(46)
   expect(
-    (await next.call("economy__receive", { ref: "wages-1", amount: 10 }))
-      .duplicate
+    (
+      await next.call("economy__receive", {
+        ref: "wages-1",
+        amount: 10,
+        source: "dock work",
+      })
+    ).duplicate
   ).toBe(true)
   expect(
     (await next.call("economy__receive", { ref: "wages-1", amount: 12 }))
@@ -336,6 +348,14 @@ test("a gift warms its recipient by a capped amount and never enters the pack", 
       value: { trust: 0, affection: 4, gifts: 1, last: "Received Silk ribbon" },
     },
   ])
+
+  const supper = await t.call("economy__purchase", {
+    ref: "stew-mara",
+    item: "stew",
+    recipient: MARA,
+  })
+  expect(supper.settled.recipient).toBe(MARA)
+  expect(t.cell("physiology", "body")).toBeUndefined()
 })
 
 test("relationship records persist per character and stay bounded", async () => {
@@ -404,8 +424,17 @@ test("time passes only from the finish event's minutesElapsed, scaled by the sur
       address: { scope: "story", key: "body" },
       value: { hunger: 28, thirst: 32, fatigue: 34, warmth: 26 },
     },
-    { type: "set", address: { scope: "module", key: "clock" }, value: 120 },
   ])
+
+  let body = { hunger: 20, thirst: 20, fatigue: 10, warmth: 50 }
+  for (let n = 0; n < 20; n++) {
+    const short = await run(
+      [{ address: { scope: "story", key: "body" }, value: body }],
+      { status: "completed", minutesElapsed: 3 }
+    )
+    body = (short.ops![0] as unknown as { value: typeof body }).value
+  }
+  expect(body).toEqual({ hunger: 24, thirst: 26, fatigue: 14, warmth: 50 })
 
   const inn = await run(
     [env({ climate: "freezing", sheltered: true, exertion: "sleeping" })],
@@ -476,4 +505,36 @@ test("a module cannot write another module's state", async () => {
       { type: "set", address: { scope: "story", key: "purse" }, value: 999 },
     ])
   ).toMatchObject({ ok: false })
+})
+
+test("packing expands data markers in declared script resources too", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const dir = mkdtempSync(join(tmpdir(), "pack-"))
+  writeFileSync(
+    join(dir, "module.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "tiny",
+      version: "1.0.0",
+      name: "Tiny",
+      resources: [
+        {
+          path: "data.json",
+          mediaType: "application/json",
+          content: '{"a":1}',
+        },
+        {
+          path: "run.js",
+          mediaType: "text/plain",
+          content: "const D = /* @resource data.json */ null",
+        },
+      ],
+      scripts: [{ id: "run", runtime: "javascript", entry: "run.js" }],
+    })
+  )
+  const packed = packModule(dir)
+  expect(packed.resources.find((r) => r.path === "run.js")!.content).toBe(
+    'const D = {"a":1}'
+  )
 })

@@ -68,7 +68,11 @@
       "key": "purse",
       "scope": "story",
       "description": "Coins the player carries. Absent means the catalog's starting purse.",
-      "schema": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
     },
     {
       "key": "holdings",
@@ -80,8 +84,16 @@
         "items": {
           "type": "object",
           "properties": {
-            "item": { "type": "string", "minLength": 1, "maxLength": 48 },
-            "qty": { "type": "integer", "minimum": 1, "maximum": 999 }
+            "item": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "qty": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            }
           },
           "required": ["item", "qty"],
           "additionalProperties": false
@@ -98,13 +110,38 @@
         "items": {
           "type": "object",
           "properties": {
-            "ref": { "type": "string", "minLength": 1, "maxLength": 48 },
-            "kind": { "type": "string", "enum": ["purchase", "income"] },
-            "item": { "type": "string", "maxLength": 48 },
-            "qty": { "type": "integer", "minimum": 1, "maximum": 999 },
-            "total": { "type": "integer", "minimum": 0, "maximum": 1000000 },
-            "status": { "type": "string", "enum": ["settled", "refunded"] },
-            "recipient": { "type": "string", "minLength": 1, "maxLength": 128 }
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "kind": {
+              "type": "string",
+              "enum": ["purchase", "income"]
+            },
+            "item": {
+              "type": "string",
+              "maxLength": 48
+            },
+            "qty": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "status": {
+              "type": "string",
+              "enum": ["settled", "refunded"]
+            },
+            "recipient": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
           },
           "required": ["ref", "kind", "item", "qty", "total", "status"],
           "additionalProperties": false
@@ -118,7 +155,22 @@
       "schema": {
         "type": "array",
         "maxItems": 8,
-        "items": { "type": "string", "maxLength": 200 }
+        "items": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": ["ref", "text"],
+          "additionalProperties": false
+        }
       }
     }
   ],
@@ -133,7 +185,10 @@
         "additionalProperties": false
       },
       "permissions": ["state.read"],
-      "handler": { "kind": "script", "script": "wallet" }
+      "handler": {
+        "kind": "script",
+        "script": "wallet"
+      }
     },
     {
       "name": "price_list",
@@ -145,8 +200,13 @@
         "additionalProperties": false
       },
       "permissions": [],
-      "handler": { "kind": "builtin", "name": "resource.read" },
-      "config": { "path": "catalog.json" }
+      "handler": {
+        "kind": "builtin",
+        "name": "resource.read"
+      },
+      "config": {
+        "path": "catalog.json"
+      }
     },
     {
       "name": "purchase",
@@ -167,7 +227,11 @@
             "maxLength": 48,
             "description": "Catalog id, name or alias."
           },
-          "quantity": { "type": "integer", "minimum": 1, "maximum": 20 },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
           "recipient": {
             "type": "string",
             "minLength": 1,
@@ -179,22 +243,32 @@
         "additionalProperties": false
       },
       "permissions": ["state.read", "state.write", "events.emit"],
-      "handler": { "kind": "script", "script": "purchase" }
+      "handler": {
+        "kind": "script",
+        "script": "purchase"
+      }
     },
     {
       "name": "refund",
-      "description": "Return a purchase by its ref while the goods are still in the pack. Refunding twice pays back once.",
+      "description": "Take back a purchase made this turn, by its ref, while the goods are still in the pack. Refunding twice pays back once.",
       "stages": ["input"],
       "parameters": {
         "type": "object",
         "properties": {
-          "ref": { "type": "string", "minLength": 1, "maxLength": 48 }
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          }
         },
         "required": ["ref"],
         "additionalProperties": false
       },
       "permissions": ["state.read", "state.write"],
-      "handler": { "kind": "script", "script": "refund" }
+      "handler": {
+        "kind": "script",
+        "script": "refund"
+      }
     },
     {
       "name": "receive",
@@ -203,15 +277,29 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "ref": { "type": "string", "minLength": 1, "maxLength": 48 },
-          "amount": { "type": "integer", "minimum": 1, "maximum": 10000 },
-          "source": { "type": "string", "maxLength": 48 }
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 48
+          }
         },
         "required": ["ref", "amount"],
         "additionalProperties": false
       },
       "permissions": ["state.read", "state.write"],
-      "handler": { "kind": "script", "script": "receive" }
+      "handler": {
+        "kind": "script",
+        "script": "receive"
+      }
     },
     {
       "name": "consume",
@@ -220,27 +308,44 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "item": { "type": "string", "minLength": 1, "maxLength": 48 },
-          "quantity": { "type": "integer", "minimum": 1, "maximum": 5 }
+          "item": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
         },
         "required": ["item"],
         "additionalProperties": false
       },
       "permissions": ["state.read", "state.write", "events.emit"],
-      "handler": { "kind": "script", "script": "consume" }
+      "handler": {
+        "kind": "script",
+        "script": "consume"
+      }
     }
   ],
   "hooks": [
     {
       "id": "clear_receipts",
       "event": "turn.start",
-      "target": { "kind": "script", "script": "receipts" },
+      "target": {
+        "kind": "script",
+        "script": "receipts"
+      },
       "permissions": ["state.read", "state.write"]
     },
     {
       "id": "report_receipts",
       "event": "turn.beforeWrite",
-      "target": { "kind": "script", "script": "receipts" },
+      "target": {
+        "kind": "script",
+        "script": "receipts"
+      },
       "permissions": ["state.read", "narration.direct"]
     }
   ]
