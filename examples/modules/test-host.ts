@@ -1,26 +1,16 @@
-// A test-only ScriptHost for the trusted pilot scripts. It follows the agreed
-// source contract (a synchronous top-level `function run(input)`) in a fresh
-// node:vm context, but it is not a sandbox: production uses the QuickJS host.
-import { runInNewContext } from "node:vm"
+// The production QuickJS sandbox, wrapped so a scenario can see which scripts ran.
+import type { ScriptHost } from "@/lib/generation/engine/runtime"
+import { createScriptSandbox } from "@/lib/generation/engine/sandbox"
 
-import type { ScriptHost, ScriptOutcome } from "@/lib/generation/engine/runtime"
+const sandbox = await createScriptSandbox({ seed: "pilot-run", clock: 0 })
 
-export function trustedScriptHost(): ScriptHost & { runs: string[] } {
+export function recordingScriptHost(): ScriptHost & { runs: string[] } {
   const runs: string[] = []
   return {
     runs,
-    async run({ source, signal, ...input }) {
-      signal.throwIfAborted()
+    run(input) {
       runs.push(`${input.moduleId}/${input.script}`)
-      const output = runInNewContext(
-        `${source}\n;JSON.stringify(run(JSON.parse(__input)))`,
-        { __input: JSON.stringify(input) },
-        { timeout: 100 }
-      ) as string
-      const outcome = JSON.parse(output) as ScriptOutcome
-      if (typeof outcome?.result !== "string")
-        throw new Error(`${input.moduleId}/${input.script} returned no result.`)
-      return outcome
+      return sandbox.run(input)
     },
   }
 }

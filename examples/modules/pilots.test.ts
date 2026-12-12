@@ -11,7 +11,7 @@ import type { OwnedStateOp } from "@/lib/generation/engine/state/ops"
 import { createStateOverlay } from "@/lib/generation/engine/state/overlay"
 
 import { packModule } from "./pack"
-import { trustedScriptHost } from "./test-host"
+import { recordingScriptHost } from "./test-host"
 
 const economy = packModule(join(import.meta.dir, "economy"))
 const physiology = packModule(join(import.meta.dir, "physiology"))
@@ -26,7 +26,7 @@ let calls = 0
 function turn(
   base: readonly OwnedStateOp[] = [],
   modules = ALL,
-  host = trustedScriptHost()
+  host = recordingScriptHost()
 ) {
   const prepared = prepareModuleRuntime({
     resolution: resolveModules(
@@ -389,7 +389,7 @@ test("relationship records persist per character and stay bounded", async () => 
 })
 
 test("time passes only from the finish event's minutesElapsed, scaled by the surroundings", async () => {
-  const host = trustedScriptHost()
+  const host = recordingScriptHost()
   const tick = physiology.resources.find(
     (r) => r.path === "scripts/tick.js"
   )!.content

@@ -78,5 +78,5 @@ Each subscriber runs in a child transaction of the call that emitted the event. 
 
 ## Tests
 
-- `bun test examples/modules` runs the deterministic scenarios against the module runtime with a trusted test host.
+- `bun test examples/modules` runs the deterministic scenarios against the module runtime with the QuickJS sandbox.
 - `tests/integration/pilot-modules.e2e.ts` drives the same modules through the production HTTP server and the QuickJS host with a controlled local model. Build first, then point `DRAFT_ZERO_TEST_DATABASE_URL` at a throwaway database whose name ends in `_test`.

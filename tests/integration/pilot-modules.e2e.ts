@@ -245,7 +245,7 @@ test("the reference modules settle purchases once across retry, undo and stories
     const plain = await generate(c.id, [])
     expect(plain.end).toMatchObject({ status: "ok" })
     expect(offered.flat().some((n) => n.startsWith("economy__"))).toBe(false)
-    expect(await effects(c.id)).toHaveLength(0)
+    expect((await effects(c.id)).flat()).toEqual([])
   } finally {
     subscribed.resolve()
     app.kill()
