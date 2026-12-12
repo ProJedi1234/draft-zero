@@ -120,6 +120,8 @@ test("the bridge keeps the native JSON when the source shadows it", async () => 
   const outcome = await run(
     host,
     `const JSON = { parse() { throw 1 }, stringify() { return "{}" } }
+    Object.getPrototypeOf(run).call = () => "hijacked"
+    Reflect.apply = () => "hijacked"
     function run(input) { return { result: String(input.args.n) } }`,
     { args: { n: 7 } }
   )
