@@ -132,10 +132,18 @@ function Detail({
       )
     }
     case "memory": {
+      const cards = partOf(row, "cards")
       const world = partOf(row, "world")
       const recap = partOf(row, "recap")
       return (
         <div className="pb-1">
+          {cards && (
+            <Line
+              fill={partFill("cards")}
+              label={`auto-cards · ${plural(cards.calls, "pass", "passes")}`}
+              amount={usd(cards)}
+            />
+          )}
           {world ? (
             <Line
               fill={partFill("world")}

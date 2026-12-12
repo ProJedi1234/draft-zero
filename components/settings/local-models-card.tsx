@@ -16,6 +16,7 @@ import { DEFAULT_SUMMARIZER_MODEL_ID } from "@/lib/generation/summary-prompt"
 import {
   isLocalModelId,
   type AtmosphereSettings,
+  type CardsSettings,
   type DecisionModel,
   type LocalModelsStatus,
   type OpenRouterModel,
@@ -63,12 +64,14 @@ export function LocalModelsCard({
   models,
   decisionModels,
   summarizer,
+  cards,
   atmosphere,
 }: {
   status: LocalModelsStatus
   models: OpenRouterModel[]
   decisionModels: DecisionModel[]
   summarizer: SummarizerSettings
+  cards: CardsSettings
   atmosphere: AtmosphereSettings
 }) {
   const now = useMinuteClock()
@@ -78,6 +81,11 @@ export function LocalModelsCard({
     {
       job: "summarizer",
       modelId: summarizer.modelId ?? DEFAULT_SUMMARIZER_MODEL_ID,
+    },
+    {
+      job: "auto-card check",
+      modelId:
+        cards.modelId ?? summarizer.modelId ?? DEFAULT_SUMMARIZER_MODEL_ID,
     },
     {
       job: "atmosphere check",

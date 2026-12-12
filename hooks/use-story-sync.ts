@@ -176,6 +176,12 @@ export function useStorySync(): void {
               target.onDeriveRunStarted(event.runId)
             continue
           }
+          if (event.type === "cards-stopped") {
+            toast.error(
+              "Auto-cards stopped after three failed attempts. Check your model in Settings to resume updates."
+            )
+            continue
+          }
           if (event.type === "summary-stopped") {
             // The one message this app raises that nobody asked for. It fires
             // once, when the summarizer stops retrying — not on the transient

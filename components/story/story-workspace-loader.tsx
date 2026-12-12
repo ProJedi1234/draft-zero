@@ -63,6 +63,7 @@ export function StoryWorkspaceLoader({
       costProfile={payload.costProfile}
       profiles={payload.profiles}
       defaultProfileId={payload.defaultProfileId}
+      cardsDefaultInstructions={payload.cardsDefaultInstructions}
       requireZdr={payload.requireZdr}
     />
   )

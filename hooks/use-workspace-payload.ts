@@ -89,7 +89,7 @@ export function useWorkspacePayload(
     let timer: ReturnType<typeof setTimeout> | undefined
 
     const run = async (): Promise<void> => {
-      const outcome = await fetchWorkspacePayload(storyId)
+      const outcome = await fetchWorkspacePayload(storyId, revision)
       if (cancelled) return
 
       if (outcome.kind === "ok") {

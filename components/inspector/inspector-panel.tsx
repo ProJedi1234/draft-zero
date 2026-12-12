@@ -39,6 +39,7 @@ export function InspectorPanel({
   defaultImageModelId,
   profiles,
   defaultProfileId,
+  cardsDefaultInstructions,
   requireZdr,
   tab,
   onTabChange,
@@ -56,6 +57,7 @@ export function InspectorPanel({
   /** The profile new stories start from; starred in the switcher. */
   defaultProfileId: string | null
   /** The app-wide retention policy; the model section's switch sits on it. */
+  cardsDefaultInstructions?: string
   requireZdr: boolean
   /** Owned by the workspace: a writer preference, not a property of the story. */
   tab: InspectorTab
@@ -89,6 +91,7 @@ export function InspectorPanel({
           defaultImageModelId={defaultImageModelId}
           profiles={profiles}
           defaultProfileId={defaultProfileId}
+          cardsDefaultInstructions={cardsDefaultInstructions}
           requireZdr={requireZdr}
           tab={tab}
           onTabChange={onTabChange}
@@ -114,6 +117,7 @@ export function InspectorContent({
   defaultImageModelId,
   profiles,
   defaultProfileId,
+  cardsDefaultInstructions,
   requireZdr,
   tab,
   onTabChange,
@@ -126,6 +130,7 @@ export function InspectorContent({
   defaultImageModelId: string
   profiles: ModelProfile[]
   defaultProfileId: string | null
+  cardsDefaultInstructions?: string
   requireZdr: boolean
   tab: InspectorTab
   onTabChange: (tab: InspectorTab) => void
@@ -141,6 +146,7 @@ export function InspectorContent({
       defaultImageModelId={defaultImageModelId}
       profiles={profiles}
       defaultProfileId={defaultProfileId}
+      cardsDefaultInstructions={cardsDefaultInstructions}
       requireZdr={requireZdr}
       tab={tab}
       onTabChange={onTabChange}
@@ -166,6 +172,7 @@ function InspectorSections({
   defaultImageModelId,
   profiles,
   defaultProfileId,
+  cardsDefaultInstructions,
   requireZdr,
   tab,
   onTabChange,
@@ -178,6 +185,7 @@ function InspectorSections({
   defaultImageModelId: string
   profiles: ModelProfile[]
   defaultProfileId: string | null
+  cardsDefaultInstructions?: string
   requireZdr: boolean
   tab: InspectorTab
   onTabChange: (tab: InspectorTab) => void
@@ -254,7 +262,10 @@ function InspectorSections({
         <TabsContent value="prompt" keepMounted className="min-h-0 flex-1">
           <ScrollArea className="h-full">
             <OfflineInert className="px-4 py-4">
-              <PromptSection story={story} />
+              <PromptSection
+                cardsDefaultInstructions={cardsDefaultInstructions}
+                story={story}
+              />
             </OfflineInert>
           </ScrollArea>
         </TabsContent>

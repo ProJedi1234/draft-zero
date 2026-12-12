@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useTransition,
+  useSyncExternalStore,
 } from "react"
 import { Loader2, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
@@ -42,6 +43,14 @@ import {
   deleteLorebookEntryOptimistic,
   updateLorebookEntryOptimistic,
 } from "@/lib/store/lorebook-mutations"
+import {
+  canRetryEdits,
+  updateEdits,
+  readEdits,
+  subscribeEdits,
+  discardEdits,
+  type TextPatch,
+} from "@/lib/lore/draft"
 import { formatRelativeDate } from "@/lib/format"
 import {
   LOREBOOK_CATEGORIES,
@@ -66,6 +75,8 @@ function draftFromEntry(entry?: LorebookEntry): NewLorebookEntry {
   if (!entry) return { ...EMPTY_LOREBOOK_DRAFT }
   return {
     npc: entry.npc,
+    autoUpdate: entry.autoUpdate ?? false,
+    wholeWord: entry.wholeWord ?? false,
     name: entry.name,
     category: entry.category,
     keys: [...entry.keys],
@@ -90,8 +101,7 @@ function pickSliderValue(value: number | readonly number[]): number {
  * - `layout="dialog"`: no persistence at all. The draft lives locally and is
  *   reported upward through `onChange` so the create dialog can submit it.
  *
- * Text fields are uncontrolled after mount (§4.2); the parent keys this
- * component by `entry.id` so switching entries remounts it fresh.
+ * The parent keys this component by entry id so switching cards starts a fresh draft.
  */
 export function LorebookEntryEditor({
   entry,
@@ -108,15 +118,37 @@ export function LorebookEntryEditor({
   const entryId = entry?.id
   const persists = layout === "page" && entryId !== undefined
 
-  const [draft, setDraft] = useState<NewLorebookEntry>(() =>
+  const [local, setDraft] = useState<NewLorebookEntry>(() =>
     draftFromEntry(entry)
   )
+  const edits = useSyncExternalStore(
+    subscribeEdits,
+    () => readEdits(entryId),
+    () => readEdits()
+  )
+  const draft =
+    persists && entry
+      ? {
+          ...local,
+          name: edits.name?.name ?? entry.name,
+          keys: edits.keys?.keys ?? entry.keys,
+          content: edits.content?.content ?? entry.content,
+        }
+      : local
   const category = useServerSyncedValue(entry?.category ?? draft.category, {
     version: entry?.updatedAt,
   })
   const npc = useServerSyncedValue(entry?.npc ?? draft.npc, {
     version: entry?.updatedAt,
   })
+  const autoUpdate = useServerSyncedValue(
+    entry?.autoUpdate ?? draft.autoUpdate ?? false,
+    { version: entry?.updatedAt }
+  )
+  const wholeWord = useServerSyncedValue(
+    entry?.wholeWord ?? draft.wholeWord ?? false,
+    { version: entry?.updatedAt }
+  )
   const [keyInput, setKeyInput] = useState("")
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [, startSave] = useTransition()
@@ -129,16 +161,16 @@ export function LorebookEntryEditor({
     onChangeRef.current = onChange
   })
   useEffect(() => {
-    onChangeRef.current?.(draft)
-  }, [draft])
+    onChangeRef.current?.(local)
+  }, [local])
 
   // Debounced writes accumulate into one patch so a name edit isn't lost when a
   // content edit supersedes the pending save.
-  const pendingPatch = useRef<Partial<NewLorebookEntry>>({})
+  const pendingPatch = useRef<TextPatch>({})
 
-  const { schedule, flush } = useAutosave<Partial<NewLorebookEntry>>(
+  const { schedule, flush } = useAutosave<TextPatch>(
     useCallback(
-      async (patch: Partial<NewLorebookEntry>) => {
+      async (patch: TextPatch) => {
         pendingPatch.current = {}
         if (!entryId) return { ok: true as const, data: null }
         const next = { ...patch }
@@ -147,19 +179,26 @@ export function LorebookEntryEditor({
         if (next.name !== undefined && next.name.trim() === "") delete next.name
         if (Object.keys(next).length === 0)
           return { ok: true as const, data: null }
-        return updateLorebookEntryOptimistic(entryId, next)
+        const result = await updateLorebookEntryOptimistic(entryId, next)
+        if (result.ok) updateEdits(entryId, patch, "saved", next)
+        return result
       },
       [entryId]
     )
   )
 
   const scheduleSave = useCallback(
-    (patch: Partial<NewLorebookEntry>) => {
-      if (!persists) return
-      pendingPatch.current = { ...pendingPatch.current, ...patch }
-      schedule(pendingPatch.current)
+    (patch: TextPatch) => {
+      if (!persists) {
+        setDraft((prev) => ({ ...prev, ...patch }))
+        return
+      }
+      const next = { ...pendingPatch.current, ...patch }
+      pendingPatch.current = next
+      updateEdits(entryId, next, "pending")
+      schedule(next)
     },
-    [persists, schedule]
+    [persists, schedule, entryId]
   )
 
   const saveNow = useCallback(
@@ -190,13 +229,11 @@ export function LorebookEntryEditor({
     setKeyInput("")
     if (key === "" || draft.keys.includes(key)) return
     const keys = [...draft.keys, key]
-    setDraft((prev) => ({ ...prev, keys }))
     scheduleSave({ keys })
   }
 
   function removeKey(key: string) {
     const keys = draft.keys.filter((k) => k !== key)
-    setDraft((prev) => ({ ...prev, keys }))
     scheduleSave({ keys })
   }
 
@@ -210,6 +247,7 @@ export function LorebookEntryEditor({
       const res = await deleteLorebookEntryOptimistic(entryId)
       // A rollback puts the entry back; this says why it reappeared.
       if (!res.ok) toast.error(res.error)
+      else discardEdits(entryId)
     })
   }
 
@@ -217,15 +255,27 @@ export function LorebookEntryEditor({
 
   return (
     <div className="space-y-5">
+      {entry?.origin === "auto" && (
+        <div className="space-y-1 text-xs text-muted-foreground">
+          <Badge variant="outline">
+            Auto
+            {entry.anchorPosition != null &&
+              ` · from passage ${entry.anchorPosition}`}
+          </Badge>
+          <p>
+            Editing the name, category, keys or content makes this card yours.
+            It will stay if you undo the passage.
+          </p>
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor={`${uid}-name`}>Name</Label>
         <Input
           id={`${uid}-name`}
-          defaultValue={entry?.name ?? ""}
+          value={draft.name}
           placeholder="Name this entry..."
           onChange={(e) => {
             const name = e.target.value
-            setDraft((prev) => ({ ...prev, name }))
             scheduleSave({ name })
           }}
           onBlur={flushIfPersisting}
@@ -271,6 +321,29 @@ export function LorebookEntryEditor({
         </Select>
       </div>
 
+      {(
+        [
+          ["autoUpdate", "Let auto-cards maintain this", autoUpdate],
+          ["wholeWord", "Match whole words", wholeWord],
+        ] as const
+      ).map(([key, label, control]) => (
+        <div key={key} className="flex items-center justify-between gap-4">
+          <Label htmlFor={uid + key}>{label}</Label>
+          <Switch
+            id={uid + key}
+            checked={control.value}
+            onCheckedChange={(next) => {
+              setDraft((prev) => ({ ...prev, [key]: next }))
+              if (!persists) return
+              const previous = control.value
+              control.write(next)
+              saveNow({ [key]: next }, (ok) =>
+                ok ? control.settle() : control.reset(previous)
+              )
+            }}
+          />
+        </div>
+      ))}
       {category.value === "character" && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-4">
@@ -356,13 +429,12 @@ export function LorebookEntryEditor({
         <Label htmlFor={`${uid}-content`}>Content</Label>
         <Textarea
           id={`${uid}-content`}
-          defaultValue={entry?.content ?? ""}
+          value={draft.content}
           className="min-h-40"
           placeholder="What should the model know?"
           onKeyDown={markdownShortcuts}
           onChange={(e) => {
             const content = e.target.value
-            setDraft((prev) => ({ ...prev, content }))
             scheduleSave({ content })
           }}
           onBlur={flushIfPersisting}
@@ -437,7 +509,25 @@ export function LorebookEntryEditor({
       {layout === "page" && entry && (
         <div className="flex items-center justify-between border-t pt-4">
           <span className="text-xs text-muted-foreground">
-            Updated {formatRelativeDate(entry.updatedAt)}
+            {Object.keys(edits).length ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canRetryEdits(edits)}
+                onClick={() => {
+                  scheduleSave({
+                    ...(edits.name && { name: draft.name }),
+                    ...(edits.content && { content: draft.content }),
+                    ...(edits.keys && { keys: draft.keys }),
+                  })
+                  flush()
+                }}
+              >
+                Save unsaved changes
+              </Button>
+            ) : (
+              <>Updated {formatRelativeDate(entry.updatedAt)}</>
+            )}
           </span>
           <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
             <DialogTrigger render={<Button variant="destructive" size="sm" />}>
