@@ -36,6 +36,7 @@
 import * as React from "react"
 import { toast } from "sonner"
 
+import type { TurnProgress } from "@/lib/story/turn-progress"
 import { syncStoryTree } from "@/lib/actions/generation"
 import { redoStoryOp, undoStoryOp } from "@/lib/actions/history"
 import type { GenerationUsage } from "@/lib/generation/types"
@@ -169,6 +170,7 @@ interface StartOptions {
 }
 
 export interface GenerationController {
+  progress: TurnProgress | null
   status: GenerationStatus
   /** True while any generation or entry mutation is in flight. */
   busy: boolean
@@ -211,6 +213,7 @@ export interface GenerationController {
 }
 
 export interface GenerationOptions {
+  recentTurns?: TurnProgress[]
   /**
    * Called with text that the composer cleared optimistically but that the
    * server never took ownership of. Both Say and Do clear the composer the
@@ -244,6 +247,15 @@ export function useGeneration(
   })
 
   const [status, setStatus] = React.useState<GenerationStatus>("idle")
+  const [progress, setProgress] = React.useState<TurnProgress | null>(null)
+  // Retire the local handoff once the server owns it, so eviction stays final.
+  if (
+    status === "idle" &&
+    progress?.status &&
+    options.recentTurns?.some((turn) => turn.runId === progress.runId)
+  ) {
+    setProgress(null)
+  }
   const [streamingText, setStreamingText] = React.useState("")
   const [usage, setUsage] = React.useState<GenerationUsage | null>(null)
   const [echo, setEcho] = React.useState<Echo | null>(null)
@@ -537,6 +549,15 @@ export function useGeneration(
           full = event.text
           continue
         }
+        if (event.type === "turn-step") {
+          setProgress((current) => {
+            if (!current) return null
+            const steps = current.steps.slice()
+            steps[event.index] = event.step
+            return { ...current, steps }
+          })
+          continue
+        }
         if (event.type === "text") {
           full += event.value
           setStreamingText(full)
@@ -556,6 +577,14 @@ export function useGeneration(
           continue
         }
         if (event.type === "end") {
+          setProgress(
+            (current) =>
+              current && {
+                ...current,
+                status: event.status,
+                entryId: event.entryId,
+              }
+          )
           runEnded(event)
           return { ended: true, adopted }
         }
@@ -573,6 +602,7 @@ export function useGeneration(
         if (pendingAttachRef.current === frame.runId) {
           pendingAttachRef.current = null
         }
+        setProgress(frame.progress ?? null)
         setStreamingText(frame.text)
         setRemovingEntryIds(frame.removingEntryIds)
         // Status is read off the snapshot, not assumed: a device can attach at
@@ -642,6 +672,7 @@ export function useGeneration(
             // shape — no toast, but the cost refresh a cut-short run needs
             // (a Stop from another device is exactly how a device ends up
             // here) still gets scheduled.
+            setProgress(null)
             runEnded({
               type: "end",
               status: "aborted",
@@ -805,6 +836,7 @@ export function useGeneration(
       stopDuringStartRef.current = false
 
       setStatus("pending")
+      setProgress(null)
       setStreamingText("")
       // Cleared here rather than in reset(): reset() runs when the row lands, and
       // the totals for the passage that just finished are exactly what a caller
@@ -1005,6 +1037,7 @@ export function useGeneration(
   return {
     status,
     busy,
+    progress,
     streamingText: tailLanded ? "" : streamingText,
     usage,
     optimisticUserText: echo !== null && !echoLanded ? echo.text : null,

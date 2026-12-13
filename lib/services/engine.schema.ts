@@ -2,6 +2,7 @@
 // engine: its modules, the values they hold, and what each passage changed.
 import { z } from "zod"
 
+import { turnProgress } from "@/lib/story/turn-progress"
 import { entityId } from "@/lib/services/schema"
 
 const storyId = entityId("Story not found.")
@@ -58,6 +59,7 @@ export const storyEngine = z.object({
   issues: z.array(z.string()),
   values: z.array(engineValue),
   /** Keyed by passage id. Passages that changed nothing are absent. */
+  recentTurns: z.array(turnProgress),
   turns: z.record(z.string(), turnEffects),
 })
 

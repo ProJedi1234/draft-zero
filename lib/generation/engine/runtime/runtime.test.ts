@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
 
+import type { TurnProgress } from "@/lib/story/turn-progress"
+import { trackTurn } from "../progress"
 import { manifestFixture } from "../modules/fixtures"
 import { moduleManifest, type ModuleManifestInput } from "../modules/manifest"
 import { resolveModules } from "../modules/resolve"
@@ -17,6 +19,7 @@ import {
   prepareModuleRuntime,
   type BuiltinDefinition,
   type ModuleRuntime,
+  type OpenModuleRuntimeInput,
   type PrepareModuleRuntimeInput,
   type ScriptHost,
 } from "."
@@ -83,9 +86,10 @@ function setup(
       ReturnType<typeof prepareModuleRuntime>["open"]
     >[0]["skillLimits"]
     signal?: AbortSignal
+    observer?: OpenModuleRuntimeInput["observer"]
   } = {}
 ) {
-  const { limits, skillLimits, signal, ...prepare } = options
+  const { limits, skillLimits, signal, observer, ...prepare } = options
   const prepared = prepareModuleRuntime({
     resolution: resolveModules(installed),
     ...prepare,
@@ -102,6 +106,7 @@ function setup(
     signal: signal ?? new AbortController().signal,
     limits,
     skillLimits,
+    observer,
   })
   return { prepared, state, runtime }
 }
@@ -1060,13 +1065,19 @@ test("required afterWrite and finish hooks block publication without throwing fr
     })
 
   // Narration that never completes leaves the required afterWrite hook outstanding.
-  const skipped = setup([manifest("turn.afterWrite")], { registry })
+  const turn: TurnProgress = { runId: "run", userEntryId: null, steps: [] }
+  const skipped = setup([manifest("turn.afterWrite")], {
+    registry,
+    observer: trackTurn(turn, [], () => {}),
+  })
   await expect(
     skipped.runtime.write(async () => {
       throw new Error("stopped mid-stream")
     })()
   ).rejects.toThrow()
   await skipped.runtime.finish({ status: "stopped", passage: "partial" })
+  expect(turn.steps[0]?.result).toContain("stopped")
+  expect(turn.steps[0]?.failed).toBeUndefined()
   expect(skipped.runtime.readiness()).toEqual({
     ready: false,
     reason: "bank hook on-afterwrite: Narration ended before the hook ran.",

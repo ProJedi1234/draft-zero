@@ -18,6 +18,7 @@
 // Subscribing is free of consequence by design: closing either stream detaches
 // a listener and nothing else. Only stopGeneration() aborts the model.
 
+import type { TurnProgress, TurnStep } from "@/lib/story/turn-progress"
 import type { GenerationEvent, GenerationUsage } from "@/lib/generation/types"
 import type { EntityKind, EntityRecordMap } from "@/lib/store/records"
 import type {
@@ -45,6 +46,8 @@ export interface RunFrame {
   removingEntryIds: string[]
   /** Cumulative reasoning characters so far. */
   reasoningChars: number
+  /** Engine turns only. Steps in flight get replaced at their original index. */
+  progress?: TurnProgress
   /** Prose so far. */
   text: string
 }
@@ -67,6 +70,7 @@ export interface RunEndFrame {
 
 export type RunWireEvent =
   | RunFrame
+  | { type: "turn-step"; index: number; step: TurnStep }
   /** Live incrementals: reasoning | text | usage. `meta` is server bookkeeping and is never forwarded. */
   | Exclude<GenerationEvent, { type: "meta" }>
   | { type: "ping" }

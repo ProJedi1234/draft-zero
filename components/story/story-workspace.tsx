@@ -27,7 +27,11 @@ import {
   useGeneration,
   type GenerationController,
 } from "@/hooks/use-generation"
-import { StoryEngineProvider, useTurnLines } from "@/hooks/use-story-engine"
+import {
+  StoryEngineProvider,
+  useStoryEngine,
+  useTurnLines,
+} from "@/hooks/use-story-engine"
 import {
   useImageGeneration,
   useImagePromptDerivation,
@@ -623,8 +627,10 @@ function StoryEditor({
   const [aspectRatio, setAspectRatio] = React.useState<ImageAspectRatio>("16:9")
 
   const turnLines = useTurnLines(lorebookEntries)
+  const { engine } = useStoryEngine()
 
   const generation = useGeneration(story, {
+    recentTurns: engine?.recentTurns,
     // The composer clears the moment a move dispatches, so until the server has
     // written the row the textarea is the only copy of what the writer typed.
     onRestoreDraft: changeDraft,
@@ -748,6 +754,7 @@ function StoryEditor({
         <StoryCanvas
           story={story}
           turnLines={turnLines}
+          progress={generation.progress}
           status={generation.status}
           busy={generation.busy}
           streamingText={generation.streamingText}

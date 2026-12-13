@@ -22,6 +22,8 @@ import { stories } from "@/lib/db/schema"
 import { scheduleAtmosphere } from "@/lib/generation/atmosphere"
 import { recordCallStarted, settleCall } from "@/lib/generation/calls"
 import { resolveKeyForModel } from "@/lib/generation/key"
+import type { TurnProgress } from "@/lib/story/turn-progress"
+import { trackTurn } from "@/lib/generation/engine/progress"
 import { createAgentRound } from "@/lib/generation/engine/provider"
 import {
   prepareFirstPartyTurn,
@@ -43,6 +45,7 @@ import {
 } from "@/lib/generation/engine/runtime"
 import {
   publicationRefusal,
+  withoutGuestText,
   startTurnTrace,
 } from "@/lib/generation/engine/trace"
 import { createTurnSpend, type TurnSpend } from "@/lib/generation/engine/usage"
@@ -127,6 +130,7 @@ export interface LiveRun {
   readonly profileName: string | null
   /** The ledger row, once one is opened. Stays null on the offline mock. */
   callId: string | null
+  progress?: TurnProgress
   /** The snapshot: everything streamed so far, compressed. */
   text: string
   reasoningChars: number
@@ -305,6 +309,7 @@ export function attachRun(run: LiveRun, listener: RunListener): RunAttachment {
     removingEntryIds: [...run.removingEntryIds],
     reasoningChars: run.reasoningChars,
     text: run.text,
+    ...(run.progress && { progress: structuredClone(run.progress) }),
   }
   run.listeners.add(listener)
   return {
@@ -369,6 +374,8 @@ export function launchRun(opts: LaunchOpts): { runId: string } | null {
     upstream: new AbortController(),
     listeners: new Set(),
   }
+  if (opts.agent)
+    run.progress = { runId: run.runId, userEntryId: run.userEntryId, steps: [] }
   live.active.set(run.storyId, run)
   // A Stop that landed while this run was still a reservation finally has its
   // target: abort at birth, before the provider is ever reached, and the loop
@@ -494,6 +501,16 @@ async function resolveStory(
   }
 }
 
+function fanOut(run: LiveRun, event: RunWireEvent) {
+  for (const listener of run.listeners) {
+    try {
+      listener(event)
+    } catch {
+      // A throwing subscriber is a broken socket, not a broken run.
+    }
+  }
+}
+
 async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   const { signal } = run.upstream
   let status: SettledCallStatus = "ok"
@@ -503,8 +520,16 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
   let firstParty: FirstPartyTurn | undefined
   let publish = true
   const spend = opts.agent ? createTurnSpend() : undefined
+  const observer =
+    opts.agent && run.progress
+      ? trackTurn(run.progress, opts.agent.modules.active, (index, step) =>
+          fanOut(run, { type: "turn-step", index, step })
+        )
+      : undefined
   const trace = opts.agent
     ? startTurnTrace({
+        observer,
+        progress: run.progress,
         storyId: run.storyId,
         runId: run.runId,
         requestKind: run.requestKind,
@@ -515,11 +540,24 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       "prepareInput" in opts ? await opts.prepareInput(signal) : opts
     const write = async (direction?: string) => {
       signal.throwIfAborted()
+      const narrated = observer?.narration()
       const result = await streamNarration(
         run,
         narrationContext(context, direction),
         Boolean(opts.agent),
-        spend
+        spend,
+        observer?.firstText
+      ).catch((cause) => {
+        narrated?.("Narration failed.", true)
+        throw cause
+      })
+      narrated?.(
+        result.status === "ok"
+          ? "Narration started."
+          : result.status === "aborted"
+            ? "Narration stopped."
+            : "Narration failed.",
+        result.status === "error"
       )
       status = result.status
       error = result.errorMessage
@@ -544,6 +582,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       signal.throwIfAborted()
       trace?.prepared(prepared.modules, prepared.issues)
       for (const issue of prepared.issues) {
+        observer?.issue(issue)
         console.warn(
           "[engine] module preparation",
           run.runId,
@@ -562,6 +601,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         fields: prepared.stateFields,
       })
       runtime = prepared.open({
+        observer,
         state,
         storyId: run.storyId,
         runId: run.runId,
@@ -588,6 +628,18 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       const limits = engineLimits({
         maxCostUsd: maxCost ? Number(maxCost) : null,
       })
+      const round = createAgentRound({
+        storyId: run.storyId,
+        storyTitle: opts.agent.storyTitle,
+        runId: run.runId,
+        limits,
+        spend,
+        requestKind: run.requestKind,
+        settings: builtins.requiresZdr
+          ? { ...opts.agent.settings, zdr: true }
+          : opts.agent.settings,
+        subjectGroupId: run.variantGroupId ?? run.runId,
+      })
       await runEngineTurn({
         messages: engineMessages(context, {
           maxPromptChars: limits.maxPromptChars,
@@ -597,18 +649,8 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         }),
         tools: trace ? trace.tools(activeTools) : activeTools,
         signal,
-        round: createAgentRound({
-          storyId: run.storyId,
-          storyTitle: opts.agent.storyTitle,
-          runId: run.runId,
-          limits,
-          spend,
-          requestKind: run.requestKind,
-          settings: builtins.requiresZdr
-            ? { ...opts.agent.settings, zdr: true }
-            : opts.agent.settings,
-          subjectGroupId: run.variantGroupId ?? run.runId,
-        }),
+        round: observer?.agent(round, context) ?? round,
+        rejected: (name, reason) => observer?.tool(name, {})(reason),
         write: async (direction) => {
           const passage = await writeWithHooks(direction)
           builtins.afterWrite()
@@ -625,7 +667,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
       cause instanceof EngineStateConflict
     ) {
       publish = false
-      error = cause.message
+      error = withoutGuestText(cause.message)
     }
     error ??= "Generation failed. Try again."
   } finally {
@@ -648,7 +690,7 @@ async function runLoop(run: LiveRun, opts: LaunchOpts): Promise<void> {
         if (publish) {
           error =
             cause instanceof RequiredOperationError
-              ? cause.message
+              ? withoutGuestText(cause.message)
               : "The story module could not finish the turn."
         }
         publish = false
@@ -693,7 +735,8 @@ async function streamNarration(
   run: LiveRun,
   context: ComposedContext,
   requireCompletion: boolean,
-  spend?: TurnSpend
+  spend?: TurnSpend,
+  firstText?: () => void
 ) {
   const key = resolveKeyForModel(run.settings.modelId)
 
@@ -706,16 +749,6 @@ async function streamNarration(
   let errorMessage: string | null = null
   let generationId: string | null = null
 
-  const fanOut = (event: RunWireEvent) => {
-    for (const listener of run.listeners) {
-      try {
-        listener(event)
-      } catch {
-        // A throwing subscriber is a broken socket, not a broken run.
-      }
-    }
-  }
-
   // Folds each provider event into the snapshot BEFORE fanning it out, so a
   // subscriber attaching between two events sees each byte exactly once —
   // either compressed into its snapshot frame or live, never both or neither.
@@ -727,9 +760,12 @@ async function streamNarration(
       return
     }
     if (event.type === "reasoning") run.reasoningChars += event.chars
-    if (event.type === "text") run.text += event.value
+    if (event.type === "text") {
+      if (!run.text && event.value) firstText?.()
+      run.text += event.value
+    }
     if (event.type === "usage") run.usage = event.usage
-    fanOut(event)
+    fanOut(run, event)
   }
 
   if (key !== null) {
@@ -941,6 +977,10 @@ async function finishRun(
   // One synchronous block from here to the fan-out: the run becomes findable
   // as finished (linger map, end frame set) in the same tick the end frame is
   // delivered, so an attacher can land before OR after but never between.
+  if (run.progress) {
+    run.progress.status = end.status
+    run.progress.entryId = end.entryId
+  }
   run.end = end
   live.active.delete(run.storyId)
   live.lingering.set(run.runId, run)
@@ -958,13 +998,7 @@ async function finishRun(
       status: end.status,
     })
   }
-  for (const listener of run.listeners) {
-    try {
-      listener(end)
-    } catch {
-      // Same bargain as fanOut: a dead socket must not mute the rest.
-    }
-  }
+  fanOut(run, end)
   run.listeners.clear()
 
   // Last, and deliberately after the writer has their prose: bringing the

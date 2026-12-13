@@ -88,11 +88,17 @@ function summarize(description: string): string {
     : `${line.slice(0, MAX_SUMMARY - 1).trimEnd()}…`
 }
 
+export function includesGuides(manifest: ModuleManifest) {
+  return (
+    manifest.skills.reduce((n, s) => n + s.markdown.length, 0) <=
+    INLINE_GUIDE_CHARS
+  )
+}
+
 function instructions(manifest: ModuleManifest): string {
   const parts = [`# ${manifest.name}`]
   if (manifest.description.trim()) parts.push(manifest.description.trim())
-  const guides = manifest.skills.reduce((n, s) => n + s.markdown.length, 0)
-  if (guides <= INLINE_GUIDE_CHARS)
+  if (includesGuides(manifest))
     for (const skill of manifest.skills)
       parts.push(`## ${skill.name}\n\n${skill.markdown.trim()}`)
   else if (manifest.skills.length > 0)

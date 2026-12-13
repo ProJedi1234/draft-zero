@@ -15,6 +15,14 @@ import { CanvasEmptyState } from "@/components/story/canvas-empty-state"
 import { Prose } from "@/components/story/prose"
 import { StoryEntryBlock } from "@/components/story/story-entry-block"
 import { ImageBlock } from "@/components/story/image-block"
+import { TurnDetails, TurnViews } from "@/components/story/turn-details"
+import {
+  manuscriptTurns,
+  turnFailed,
+  type TurnProgress,
+} from "@/lib/story/turn-progress"
+import { useStoryEngine } from "@/hooks/use-story-engine"
+import { useTurnDisplay } from "@/hooks/use-turn-display"
 import { StreamingBlock } from "@/components/story/streaming-block"
 import type { GenerationStatus } from "@/hooks/use-generation"
 import type { ImageJob } from "@/hooks/use-image-generation"
@@ -65,6 +73,7 @@ const useIsomorphicLayoutEffect =
 export function StoryCanvas({
   story,
   turnLines,
+  progress,
   status,
   busy,
   streamingText,
@@ -81,6 +90,7 @@ export function StoryCanvas({
   story: Story
   /** What each passage's turn changed, by passage id. */
   turnLines: ReadonlyMap<string, string>
+  progress: TurnProgress | null
   status: GenerationStatus
   busy: boolean
   streamingText: string
@@ -281,8 +291,29 @@ export function StoryCanvas({
     })),
   ].sort((a, b) => a.at - b.at)
 
+  const { engine } = useStoryEngine()
+  const display = useTurnDisplay()
+  const recent = manuscriptTurns(engine?.recentTurns ?? [], progress)
+  const current = recent[0]
+  const tailTurn = showTail
+    ? progress
+    : current?.status && !current.entryId && !current.userEntryId
+      ? current
+      : null
+  const earlierFailures = recent.filter(
+    (turn) =>
+      turn.runId !== tailTurn?.runId &&
+      turn.status &&
+      !turn.entryId &&
+      !turn.userEntryId &&
+      turnFailed(turn)
+  )
   const hasContent =
-    timeline.length > 0 || optimisticUserText !== null || showTail
+    earlierFailures.length > 0 ||
+    tailTurn !== null ||
+    timeline.length > 0 ||
+    optimisticUserText !== null ||
+    showTail
 
   const getViewport = React.useCallback(
     () =>
@@ -732,7 +763,7 @@ export function StoryCanvas({
           <CanvasEmptyState story={story} onSuggestion={onSuggestion} />
         ) : (
           <>
-            <div className="space-y-1">
+            <TurnViews display={display}>
               {/* Watched by the IntersectionObserver above. Rendered only
                   while older passages exist, so a finished manuscript top is
                   just the top. aria-hidden: it is scroll plumbing, not
@@ -757,6 +788,11 @@ export function StoryCanvas({
                     entry={item.entry}
                     storyId={story.id}
                     turnLine={turnLines.get(item.entry.id)}
+                    turn={recent.find(
+                      (turn) =>
+                        turn.status &&
+                        (turn.entryId ?? turn.userEntryId) === item.entry.id
+                    )}
                     busy={busy}
                     followingCount={entries.length - 1 - item.index}
                     onRetry={onRetry}
@@ -777,6 +813,17 @@ export function StoryCanvas({
                     onEditPrompt={() => onImageEditPrompt(item.image)}
                   />
                 )
+              )}
+
+              {earlierFailures.length > 0 && (
+                <details className="font-sans text-xs text-muted-foreground">
+                  <summary className="cursor-pointer py-1 hover:text-foreground">
+                    Earlier failed turns ({earlierFailures.length})
+                  </summary>
+                  {earlierFailures.map((turn) => (
+                    <TurnDetails key={turn.runId} turn={turn} />
+                  ))}
+                </details>
               )}
 
               {/* Optimistic echo: the passage the reader just wrote, shown
@@ -818,15 +865,17 @@ export function StoryCanvas({
                 />
               )}
 
-              {showTail && (
-                <StreamingBlock
-                  text={streamingText}
-                  pending={status === "pending"}
-                  caret={live}
-                  status={status}
-                />
-              )}
-            </div>
+              {showTail &&
+                (streamingText || !tailTurn || display === "Failures only") && (
+                  <StreamingBlock
+                    text={streamingText}
+                    pending={status === "pending"}
+                    caret={live}
+                    status={status}
+                  />
+                )}
+              {tailTurn && <TurnDetails turn={tailTurn} />}
+            </TurnViews>
 
             {/* A resting mark at the live edge of the manuscript. Deliberately
                 still: it used to pulse like a text cursor, which promised an

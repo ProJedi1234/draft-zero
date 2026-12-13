@@ -34,6 +34,8 @@ import {
 import { EntryContextButton } from "@/components/context/entry-context-button"
 import { EntryCostChip } from "@/components/cost/entry-cost-chip"
 import { PassageEditor } from "@/components/story/passage-editor"
+import type { TurnProgress } from "@/lib/story/turn-progress"
+import { TurnDetails } from "@/components/story/turn-details"
 import { Prose } from "@/components/story/prose"
 import { RetryButton } from "@/components/story/retry-profile-menu"
 import { VariantSwitcher } from "@/components/story/variant-switcher"
@@ -52,6 +54,7 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
   entry,
   storyId,
   turnLine,
+  turn,
   busy,
   followingCount,
   onRetry,
@@ -61,6 +64,7 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
   storyId: string
   /** What this passage's turn changed. A string, so the memo holds. */
   turnLine?: string
+  turn?: TurnProgress
   busy: boolean
   /**
    * How many passages the manuscript shows after this one. A count rather than
@@ -154,7 +158,8 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
         <Prose text={entry.text} />
       )}
 
-      {!editing && turnLine && (
+      {!editing && turn && <TurnDetails turn={turn} effects={turnLine} />}
+      {!editing && !turn && turnLine && (
         <p className="mt-2 font-sans text-xs text-muted-foreground">
           {turnLine}
         </p>

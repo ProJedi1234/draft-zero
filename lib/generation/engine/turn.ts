@@ -61,6 +61,7 @@ export interface EngineTool {
 
 interface EngineTurnInput {
   messages: readonly AgentMessage[]
+  rejected?: (name: string, reason: ToolFailure) => void
   round: AgentRound
   write: (direction?: string) => Promise<string>
   signal: AbortSignal
@@ -75,6 +76,7 @@ export async function runEngineTurn({
   write,
   signal,
   tools = [],
+  rejected,
 }: EngineTurnInput): Promise<string> {
   const transcript = [...messages]
   const seenCallIds = new Set<string>()
@@ -156,12 +158,22 @@ export async function runEngineTurn({
         seenCallIds.add(call.id)
         const args = parseArguments(call.arguments)
         const handler = handlers.get(call.name)
+        // Only echo tool names the server supplied. Other names are model text.
+        const reject = (reason: ToolFailure) =>
+          rejected?.(
+            handler || call.name === STORY_WRITE_TOOL_NAME
+              ? call.name
+              : "unknown_tool",
+            reason
+          )
         let content: string
         if (written !== undefined) {
+          reject("refused")
           content = toolError(
             "The input stage ended when the narrator wrote the passage."
           )
         } else if (!args) {
+          reject("invalid")
           content = toolError(
             "Tool arguments must be a JSON object within the size limit."
           )
@@ -173,6 +185,7 @@ export async function runEngineTurn({
               (typeof direction !== "string" ||
                 direction.length > MAX_DIRECTION))
           ) {
+            reject("invalid")
             content = toolError(
               `Supply only an optional narrator direction of up to ${MAX_DIRECTION} characters.`
             )
@@ -198,6 +211,7 @@ export async function runEngineTurn({
           }
           signal.throwIfAborted()
         } else {
+          reject("refused")
           content = toolError("This tool is unavailable in the current stage.")
         }
 
