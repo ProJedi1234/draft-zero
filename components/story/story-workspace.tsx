@@ -748,6 +748,7 @@ function StoryEditor({
         <StoryCanvas
           story={story}
           turnLines={turnLines}
+          progress={generation.progress}
           status={generation.status}
           busy={generation.busy}
           streamingText={generation.streamingText}

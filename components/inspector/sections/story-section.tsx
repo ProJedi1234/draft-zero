@@ -16,6 +16,18 @@ import { SummaryDialog } from "@/components/inspector/summary-dialog"
 import { ModelCombobox } from "@/components/model-combobox"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  setTurnDisplay,
+  turnDisplays,
+  useTurnDisplay,
+} from "@/hooks/use-turn-display"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { useServerSyncedValue } from "@/hooks/use-server-synced"
@@ -344,6 +356,7 @@ function EngineControl({
 }) {
   const uid = React.useId()
   const { engine } = useStoryEngine()
+  const display = useTurnDisplay()
   const [modulesOpen, setModulesOpen] = React.useState(false)
   const [pending, startTransition] = React.useTransition()
   const enabled = useServerSyncedValue(
@@ -428,6 +441,23 @@ function EngineControl({
               save(agentModelId, next, { agentModelId: next })
             }
           />
+        </div>
+      )}
+      {enabled.value && (
+        <div className="flex items-center justify-between gap-4">
+          <Label htmlFor={uid + "-details"}>Turn details</Label>
+          <Select value={display} onValueChange={setTurnDisplay}>
+            <SelectTrigger size="sm" id={uid + "-details"}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {turnDisplays.map((mode) => (
+                <SelectItem key={mode} value={mode}>
+                  {mode}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       )}
       {(enabled.value || modules.length > 0) && (
