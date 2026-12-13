@@ -33,11 +33,9 @@ export function manuscriptTurns(
   recent: TurnProgress[],
   progress: TurnProgress | null
 ) {
-  if (!progress) return recent
-  return [
-    progress,
-    ...recent.filter((turn) => turn.runId !== progress.runId),
-  ].slice(0, TURNS_PER_STORY)
+  if (!progress || recent.some((turn) => turn.runId === progress.runId))
+    return recent
+  return [progress, ...recent].slice(0, TURNS_PER_STORY)
 }
 
 export function turnSummary(turn: TurnProgress, effects?: string) {

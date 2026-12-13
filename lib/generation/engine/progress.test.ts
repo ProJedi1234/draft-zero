@@ -187,4 +187,5 @@ test("a new passage keeps previous failed attempts in the same eight-turn window
   const turns = manuscriptTurns(recent, saved)
   expect(turns).toEqual([saved, ...recent.slice(0, 7)])
   expect(manuscriptTurns(turns, saved)).toEqual(turns)
+  expect(manuscriptTurns(turns, turns[3]!)).toEqual(turns)
 })

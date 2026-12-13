@@ -213,6 +213,7 @@ export interface GenerationController {
 }
 
 export interface GenerationOptions {
+  recentTurns?: TurnProgress[]
   /**
    * Called with text that the composer cleared optimistically but that the
    * server never took ownership of. Both Say and Do clear the composer the
@@ -247,6 +248,14 @@ export function useGeneration(
 
   const [status, setStatus] = React.useState<GenerationStatus>("idle")
   const [progress, setProgress] = React.useState<TurnProgress | null>(null)
+  // Retire the local handoff once the server owns it, so eviction stays final.
+  if (
+    status === "idle" &&
+    progress?.status &&
+    options.recentTurns?.some((turn) => turn.runId === progress.runId)
+  ) {
+    setProgress(null)
+  }
   const [streamingText, setStreamingText] = React.useState("")
   const [usage, setUsage] = React.useState<GenerationUsage | null>(null)
   const [echo, setEcho] = React.useState<Echo | null>(null)

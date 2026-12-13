@@ -616,9 +616,18 @@ export function openModuleRuntime(
     finish(outcome) {
       finishing ??= (async () => {
         phase = "finishing"
-        if (afterWritePending)
-          for (const hook of requiredFor("turn.afterWrite"))
-            requiredFailed(hook, "Narration ended before the hook ran.")
+        if (afterWritePending) {
+          // Stop still blocks publication, but the pending hooks did not fail.
+          const stopped = outcome.status === "stopped" || input.signal.aborted
+          for (const hook of requiredFor("turn.afterWrite")) {
+            if (stopped) input.observer?.hook(hook)("stopped")
+            requiredFailed(
+              hook,
+              "Narration ended before the hook ran.",
+              stopped
+            )
+          }
+        }
         afterWritePending = false
         try {
           await lifecycle("turn.finish", {
