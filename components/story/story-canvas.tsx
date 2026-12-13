@@ -302,7 +302,7 @@ export function StoryCanvas({
       : null
   const earlierFailures = recent.filter(
     (turn) =>
-      turn !== tailTurn &&
+      turn.runId !== tailTurn?.runId &&
       turn.status &&
       !turn.entryId &&
       !turn.userEntryId &&
