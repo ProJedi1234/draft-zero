@@ -1,10 +1,12 @@
 // lib/generation/engine/trace.ts — A bounded, in-process record of recent
-// engine turns, for authors debugging a module through MCP `engine_state`.
+// engine turns. Web progress and MCP diagnostics share retention, not payloads.
 //
 // It keeps what explains a turn's outcome: which modules ran, what was left
 // out, which tools were called and how they ended, and hook diagnostics. It
 // never keeps prompts, prose, tool arguments, tool results, or their error text. A restart
 // clears it; the ledger and committed effects are the durable record.
+import type { TurnProgress } from "@/lib/story/turn-progress"
+import type { trackTurn } from "./progress"
 import type { RuntimeDiagnostic, RuntimeIssue } from "./runtime/types"
 import { GUEST_TEXT_LEADS } from "./sandbox/quickjs"
 import type { EngineStage, EngineTool, ToolFailure } from "./turn"
@@ -46,14 +48,24 @@ export interface TurnTrace {
   blocked?: string | null
 }
 
-type Store = Map<string, TurnTrace[]>
-const KEY = Symbol.for("draft-zero.engine-traces")
+type Store = Map<string, { trace: TurnTrace; progress?: TurnProgress }[]>
+const KEY = Symbol.for("draft-zero.engine-traces.v2")
 const holder = globalThis as unknown as Record<symbol, Store | undefined>
 const store: Store = (holder[KEY] ??= new Map())
 
 /** Newest first. Copies, so callers cannot change the record. */
 export function recentTurnTraces(storyId: string): TurnTrace[] {
-  return structuredClone(store.get(storyId) ?? []).reverse()
+  return structuredClone(
+    (store.get(storyId) ?? []).map((item) => item.trace)
+  ).reverse()
+}
+
+export function recentTurnProgress(storyId: string): TurnProgress[] {
+  return structuredClone(
+    (store.get(storyId) ?? []).flatMap(({ progress }) =>
+      progress?.status ? [progress] : []
+    )
+  ).reverse()
 }
 
 export function clearTurnTraces(): void {
@@ -64,6 +76,8 @@ export function startTurnTrace(input: {
   storyId: string
   runId: string
   requestKind: string
+  progress?: TurnProgress
+  observer?: ReturnType<typeof trackTurn>
 }) {
   const trace: TurnTrace = {
     runId: input.runId,
@@ -79,7 +93,10 @@ export function startTurnTrace(input: {
   }
   const list = store.get(input.storyId) ?? []
   store.delete(input.storyId)
-  store.set(input.storyId, [...list, trace].slice(-TURNS_PER_STORY))
+  store.set(
+    input.storyId,
+    [...list, { trace, progress: input.progress }].slice(-TURNS_PER_STORY)
+  )
   // Map order is insertion order, so the first key is the least recent story.
   while (store.size > MAX_STORIES) store.delete(store.keys().next().value!)
 
@@ -101,6 +118,10 @@ export function startTurnTrace(input: {
           ...tool,
           async execute(args, context) {
             const started = performance.now()
+            const finish = input.observer?.tool(
+              tool.definition.function.name,
+              args
+            )
             let failure: ToolFailure | undefined
             const done = (outcome: TracedCall["outcome"]) =>
               record({
@@ -118,9 +139,11 @@ export function startTurnTrace(input: {
                 },
               })
               done(failure ?? "ok")
+              finish?.(failure ?? "ok", result)
               return result
             } catch (cause) {
               done("threw")
+              finish?.(context.signal.aborted ? "stopped" : "threw")
               throw cause
             }
           },
@@ -163,7 +186,7 @@ export function publicationRefusal(input: {
 }
 
 /** A script's refusal text can echo the passage or state, so only its fixed lead-in stays. */
-function withoutGuestText(text: string): string {
+export function withoutGuestText(text: string): string {
   let cut: { at: number; lead: string } | undefined
   for (const lead of GUEST_TEXT_LEADS) {
     const at = text.indexOf(lead)

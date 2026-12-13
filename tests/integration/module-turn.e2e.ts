@@ -262,6 +262,38 @@ test("an installed module owns one reversible turn through the production HTTP s
     expect(first.frames.filter((frame) => frame.type === "text")).toHaveLength(
       2
     )
+    const snapshot = first.frames[0]
+    if (snapshot?.type !== "run" || !snapshot.progress)
+      throw new Error("No engine snapshot")
+    const steps = snapshot.progress.steps.slice()
+    for (const frame of first.frames)
+      if (frame.type === "turn-step") steps[frame.index] = frame.step
+    expect(steps.some((s) => s.name === "harbor__ring" && s.failed)).toBeTrue()
+    expect(
+      steps.some(
+        (s) => s.kind === "hook" && s.name.includes("clearance") && !s.failed
+      )
+    ).toBeTrue()
+    expect(steps.find((s) => s.kind === "narration")?.firstTextMs).toBeNumber()
+    expect(JSON.stringify(steps)).not.toContain(host.passage)
+    const history = await (
+      await fetch(base + "/api/stories/" + id + "/engine")
+    ).json()
+    expect(history.data.engine.recentTurns[0]).toMatchObject({
+      entryId: first.runId,
+      steps,
+    })
+    const replay = await fetch(
+      base +
+        "/api/generation/subscribe?" +
+        new URLSearchParams({ storyId: id, runId: first.runId })
+    )
+    const reattached = (await replay.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    expect(reattached.map((f) => f.type)).toEqual(["run", "end"])
+    expect(reattached[0].progress.steps).toEqual(steps)
     expect(feedback).toContain(host.passage)
     expect(
       feedback.some((message) => message.includes("must be one of 1"))
@@ -311,6 +343,16 @@ test("an installed module owns one reversible turn through the production HTTP s
       const blocked = await generate(id, first.runId)
       expect(blocked.end).toMatchObject({ status: "error", entryId: null })
       expect(blocked.prose).toBe("")
+      const history = await (
+        await fetch(base + "/api/stories/" + id + "/engine")
+      ).json()
+      expect(history.data.engine.recentTurns[0]).toMatchObject({
+        entryId: null,
+        status: "error",
+        steps: expect.arrayContaining([
+          expect.objectContaining({ kind: "hook", failed: true }),
+        ]),
+      })
     }
     expect(
       (

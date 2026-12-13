@@ -22,6 +22,7 @@ import {
   enableModule,
   listModules,
 } from "@/lib/generation/engine/modules/service"
+import { recentTurnProgress } from "@/lib/generation/engine/trace"
 import { scriptSandboxEnabled } from "@/lib/generation/engine/sandbox"
 import type { Service } from "@/lib/services/context"
 import {
@@ -64,6 +65,7 @@ export const getStoryEngine: Service<
         modules: [],
         issues: [],
         values: [],
+        recentTurns: recentTurnProgress(storyId),
         turns,
       },
     })
@@ -102,6 +104,7 @@ export const getStoryEngine: Service<
         .filter((issue) => !installed.has(issue.moduleId))
         .map((issue) => `${issue.moduleId}: ${issue.message}`),
       values: state.cells.flatMap(toValue),
+      recentTurns: recentTurnProgress(storyId),
       turns,
     },
   })

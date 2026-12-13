@@ -12,6 +12,7 @@
 // `RequiredOperationError`, so no prose streams.
 import { isDeepStrictEqual } from "node:util"
 
+import type { trackTurn } from "../progress"
 import type { HookEvent, ModulePermission } from "../modules/manifest"
 import { createSkillCatalog, skillToolName } from "../skills/catalog"
 import { createSkillSession, type SkillSessionLimits } from "../skills/session"
@@ -49,6 +50,7 @@ export interface OpenModuleRuntimeInput {
   signal: AbortSignal
   limits?: Partial<ModuleRuntimeLimits>
   skillLimits?: Partial<SkillSessionLimits>
+  observer?: Pick<ReturnType<typeof trackTurn>, "hook" | "issue">
 }
 
 export type FinishStatus = "completed" | "stopped" | "failed"
@@ -135,11 +137,19 @@ export function openModuleRuntime(
   let hookRuns = 0
   let events = 0
 
-  const note = (entry: RuntimeDiagnostic) => diagnostics.push(entry)
+  const note = (entry: RuntimeDiagnostic) => {
+    diagnostics.push(entry)
+    if (!entry.hook) input.observer?.issue(entry)
+  }
   const effective = (permissions: readonly ModulePermission[]) =>
     new Set(permissions.filter((permission) => plan.grants.has(permission)))
 
-  function requiredFailed(hook: PlannedHook, message: string): string {
+  function requiredFailed(
+    hook: PlannedHook,
+    message: string,
+    observed = false
+  ): string {
+    if (!observed) input.observer?.hook(hook)("skipped")
     const text = `${hook.moduleId} hook ${hook.hook.id}: ${message}`
     requiredFailures.push(text)
     note({
@@ -325,9 +335,10 @@ export function openModuleRuntime(
     signal: AbortSignal
   ) {
     for (const hook of subscribers(event.from, event.topic)) {
+      const finish = input.observer?.hook(hook)
       const failed = (message: string) => {
         if (hook.hook.required)
-          throw new RequiredOperationError(requiredFailed(hook, message))
+          throw new RequiredOperationError(requiredFailed(hook, message, true))
         note({
           moduleId: hook.moduleId,
           kind: "hook_failed",
@@ -336,6 +347,7 @@ export function openModuleRuntime(
         })
       }
       if (hookRuns >= limits.maxHookRuns) {
+        finish?.("skipped")
         failed(`Dropped ${event.topic}: the hook budget is spent.`)
         continue
       }
@@ -343,7 +355,7 @@ export function openModuleRuntime(
       const child = tx.begin()
       const deadline = deadlineSignal(limits.hookTimeoutMs, signal)
       try {
-        await race(
+        const result = await race(
           invoke(
             hookInvocation(hook, stage, deadline.signal, {
               event: {
@@ -362,7 +374,9 @@ export function openModuleRuntime(
         const committed = child.commit()
         if (!committed.ok) throw new BuiltinRefusal(committed.error)
         if (pendingDeliveries.delete(child)) pendingDeliveries.add(tx)
+        finish?.("ok", result)
       } catch (error) {
+        finish?.(hookFailure(error, deadline.signal, signal))
         if (error instanceof RequiredOperationError) throw error
         failed(describe(error, deadline.signal))
         signal.throwIfAborted()
@@ -466,6 +480,7 @@ export function openModuleRuntime(
     const outer = extra.signal ?? input.signal
     const directions: string[] = []
     for (const hook of hooksFor(event)) {
+      const finish = input.observer?.hook(hook)
       const failed = (message: string) => {
         if (!hook.hook.required) {
           note({
@@ -476,15 +491,17 @@ export function openModuleRuntime(
           })
           return
         }
-        const text = requiredFailed(hook, message)
+        const text = requiredFailed(hook, message, true)
         if (blocking) throw new RequiredOperationError(text)
       }
       if (outer.aborted) {
+        finish?.("stopped")
         if (blocking) outer.throwIfAborted()
         failed("The turn stopped before the hook ran.")
         continue
       }
       if (hookRuns >= limits.maxHookRuns) {
+        finish?.("skipped")
         failed("The hook budget is spent.")
         continue
       }
@@ -521,12 +538,14 @@ export function openModuleRuntime(
         pendingDeliveries.delete(tx)
         if (hook.directs && result.trim())
           directions.push(limitText(result.trim(), limits.maxHookDirection))
+        finish?.("ok", result)
       } catch (error) {
+        finish?.(hookFailure(error, deadline.signal, outer))
         if (blocking) input.signal.throwIfAborted()
         if (error instanceof RequiredOperationError) {
           // A required subscriber already recorded its own failure.
           if (blocking) throw error
-          if (hook.hook.required) requiredFailed(hook, error.message)
+          if (hook.hook.required) requiredFailed(hook, error.message, true)
           continue
         }
         failed(describe(error, deadline.signal))
@@ -638,6 +657,21 @@ export function openModuleRuntime(
     usedWorldTime: () => usedWorldTime,
     diagnostics: () => [...diagnostics],
   }
+}
+
+function hookFailure(
+  error: unknown,
+  deadline: AbortSignal,
+  outer: AbortSignal
+) {
+  if (outer.aborted) return "stopped"
+  if (deadline.aborted || error instanceof ToolTimeout) return "timeout"
+  if (
+    error instanceof BuiltinRefusal &&
+    !error.message.startsWith("The script failed:")
+  )
+    return "refused"
+  return "threw"
 }
 
 function describe(error: unknown, signal: AbortSignal): string {
