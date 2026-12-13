@@ -464,6 +464,8 @@ export function createAgentRound(
       thinking: settings.thinking,
       providerName: provider?.only?.[0] ?? null,
       subjectGroupId: options.subjectGroupId ?? null,
+      role: "agent",
+      runId: options.runId,
     })
 
     let status: SettledCallStatus = "error"

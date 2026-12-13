@@ -130,11 +130,16 @@ for (const stop of [false, true]) {
       expect(
         calls
           .filter((c) => c.modelId === "ollama:director")
-          .map((c) => c.subjectGroupId)
-      ).toEqual([runId, runId])
-      expect(calls.filter((c) => c.modelId === "ollama:narrator")).toHaveLength(
-        1
-      )
+          .map((c) => [c.subjectGroupId, c.role, c.runId])
+      ).toEqual([
+        [runId, "agent", runId],
+        [runId, "agent", runId],
+      ])
+      expect(
+        calls
+          .filter((c) => c.modelId === "ollama:narrator")
+          .map((c) => [c.role, c.runId])
+      ).toEqual([[null, null]])
       expect(await startGeneration(request, NO_ORIGIN)).toMatchObject({
         ok: false,
         code: "conflict",

@@ -32,6 +32,7 @@ interface GenerationRecord {
   native_tokens_prompt?: number | null
   native_tokens_completion?: number | null
   native_tokens_reasoning?: number | null
+  native_tokens_cached?: number | null
   provider_name?: string | null
   is_byok?: boolean | null
 }
@@ -81,6 +82,9 @@ export async function reconcileCall(
     }
     if (record.native_tokens_reasoning != null) {
       patch.reasoningTokens = record.native_tokens_reasoning
+    }
+    if (record.native_tokens_cached != null) {
+      patch.cachedPromptTokens = record.native_tokens_cached
     }
     // The endpoint that actually served the call — the thing this lookup knows
     // and the stream does not on an Auto-routed generation. Absent from the
