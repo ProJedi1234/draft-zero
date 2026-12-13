@@ -9,6 +9,7 @@ import { describeTurn } from "@/lib/story/turn-effects"
 import type { ActionResult, LorebookEntry } from "@/lib/types"
 
 interface StoryEngineValue {
+  storyId: string
   /** Null until the first read lands. */
   engine: StoryEngine | null
   error: string | null
@@ -130,11 +131,12 @@ export function StoryEngineProvider({
   const current = loaded?.storyId === storyId ? loaded : null
   const value = React.useMemo(
     () => ({
+      storyId,
       engine: current?.engine ?? null,
       error: current?.error ?? null,
       setModuleEnabled,
     }),
-    [current, setModuleEnabled]
+    [storyId, current, setModuleEnabled]
   )
   return (
     <StoryEngineContext.Provider value={value}>

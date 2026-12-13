@@ -17,6 +17,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useStoryEngine } from "@/hooks/use-story-engine"
+import { storyChanges } from "@/lib/sync/story-changes"
 import type { EngineModule } from "@/lib/services/engine.schema"
 
 const SCRIPTS_NOTE = {
@@ -37,7 +38,7 @@ export function ModulesDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { engine } = useStoryEngine()
+  const { engine, error, storyId } = useStoryEngine()
   const modules = engine?.modules ?? []
   const scriptsNote = engine ? SCRIPTS_NOTE[engine.scripts] : null
 
@@ -54,6 +55,20 @@ export function ModulesDialog({
         </DialogHeader>
         <DialogBody className="sm:max-h-[55svh]">
           <div className="flex flex-col gap-3">
+            {error && (
+              <div className="flex items-center justify-between gap-4">
+                <p role="alert" className="text-xs text-muted-foreground">
+                  {error} Module status may be out of date.
+                </p>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => storyChanges.publish(storyId)}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
             {engine?.turnBlocked && (
               <p role="alert" className="text-sm text-destructive">
                 Engine turns can&apos;t run. {engine.turnBlocked}
