@@ -198,16 +198,16 @@ test("passage rounds come from the run's ledger ids, or from a window without th
     status: "ok" as const,
     createdAt: at(s),
   })
-  await db
-    .insert(generationCalls)
-    .values([
-      call("before", 5),
-      call("failed-attempt", 15),
-      call("input", 20),
-      call("narrator", 21, "p1"),
-      call("output", 25),
-      call("after", 40),
-    ])
+  await db.insert(generationCalls).values([
+    call("before", 5),
+    call("failed-attempt", 15),
+    // Stamped for a run that never published: never this passage's round.
+    { ...call("other-run", 17), role: "agent" as const, runId: "run-x" },
+    call("input", 20),
+    call("narrator", 21, "p1"),
+    call("output", 25),
+    call("after", 40),
+  ])
 
   const window = await inspect.readPassageTurn(storyId, 1)
   if (!window.ok) throw Error(window.error)

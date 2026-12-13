@@ -350,6 +350,11 @@ export async function readPassageTurn(
         and(
           eq(generationCalls.storyId, storyId),
           inArray(generationCalls.requestKind, [...AGENT_KINDS]),
+          // Rounds stamped for another run belong to that run, not this one.
+          or(
+            isNull(generationCalls.runId),
+            eq(generationCalls.runId, entry.id)
+          ),
           previous
             ? gt(generationCalls.createdAt, previous.createdAt)
             : undefined,
