@@ -51,6 +51,7 @@ import { VariantSwitcher } from "@/components/story/variant-switcher"
 export const StoryEntryBlock = React.memo(function StoryEntryBlock({
   entry,
   storyId,
+  turnLine,
   busy,
   followingCount,
   onRetry,
@@ -58,6 +59,8 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
 }: {
   entry: StoryEntry
   storyId: string
+  /** What this passage's turn changed. A string, so the memo holds. */
+  turnLine?: string
   busy: boolean
   /**
    * How many passages the manuscript shows after this one. A count rather than
@@ -149,6 +152,12 @@ export const StoryEntryBlock = React.memo(function StoryEntryBlock({
         />
       ) : (
         <Prose text={entry.text} />
+      )}
+
+      {!editing && turnLine && (
+        <p className="mt-2 font-sans text-xs text-muted-foreground">
+          {turnLine}
+        </p>
       )}
 
       {/* Hidden while the editor is open: the switcher would swap the prose out

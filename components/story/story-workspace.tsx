@@ -27,6 +27,7 @@ import {
   useGeneration,
   type GenerationController,
 } from "@/hooks/use-generation"
+import { StoryEngineProvider, useTurnLines } from "@/hooks/use-story-engine"
 import {
   useImageGeneration,
   useImagePromptDerivation,
@@ -172,79 +173,50 @@ export function StoryWorkspace({
     // left: closing it means making the panel translucent, which is a
     // question about what the inspector IS, not about where the light comes
     // from.
-    <div className="relative flex h-app min-w-0 flex-col story-ambient">
-      {/* Document-wide, and only while a story is open — see StoryTint. */}
-      <StoryTint hue={story.tintHue} strength={story.tintStrength} />
-      <StoryHeader
-        story={story}
-        costProfile={costProfile}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
-        onOpenMobileInspector={() => setMobileInspectorOpen(true)}
-        focusMode={focusMode}
-        onEnterFocusMode={toggleFocusMode}
-      />
-      {/* Only reachable while focus mode is on, so the toggle IS the exit. */}
-      {focusMode && <FocusExitButton onExit={toggleFocusMode} />}
-      <div className="flex min-h-0 flex-1">
-        {/* Keyed here, not on the workspace: generation state and the
-            uncontrolled-after-mount fields (§4.2) must reset per story. */}
-        <ImageRetryModelsProvider
-          value={{
-            models: imageModels,
-            zdr: story.settings.zdr,
-            // What plain Retry actually draws with — resolved the same way
-            // the server resolves it, so the menu's "current" mark and the
-            // footer name the model the button beside them really runs.
-            currentModelId: story.imageModelId ?? defaultImageModelId,
-          }}
-        >
-          <StoryEditor
-            key={story.id}
-            story={story}
-            composerDraft={composerDraft}
-            serverDraft={serverDraft}
-            lorebookEntries={lorebookEntries}
-            models={models}
-            profiles={profiles}
-            defaultProfileId={defaultProfileId}
-            attachRef={attachRef}
-            imageAttachRef={imageAttachRef}
-            deriveAttachRef={deriveAttachRef}
-            draftResyncRef={draftResyncRef}
-          />
-        </ImageRetryModelsProvider>
-        <InspectorPanel
+    <StoryEngineProvider storyId={story.id}>
+      <div className="relative flex h-app min-w-0 flex-col story-ambient">
+        {/* Document-wide, and only while a story is open — see StoryTint. */}
+        <StoryTint hue={story.tintHue} strength={story.tintStrength} />
+        <StoryHeader
           story={story}
-          lorebookEntries={lorebookEntries}
-          models={models}
-          imageModels={imageModels}
-          imageModelPrice={imageModelPrice}
-          defaultImageModelId={defaultImageModelId}
-          profiles={profiles}
-          defaultProfileId={defaultProfileId}
-          cardsDefaultInstructions={cardsDefaultInstructions}
-          requireZdr={requireZdr}
-          tab={inspectorTab}
-          onTabChange={setInspectorTab}
-          collapsed={!inspectorOpen || focusMode}
+          costProfile={costProfile}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
+          onOpenMobileInspector={() => setMobileInspectorOpen(true)}
+          focusMode={focusMode}
+          onEnterFocusMode={toggleFocusMode}
         />
-      </div>
-
-      <Sheet open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
-        {/* Full-bleed on a phone, 20rem from sm up; see SheetContent. The
-            inspector is the densest surface in the app — three segments, a
-            status strip, and two comboboxes — and it was being read through a
-            three-quarter-width slot with the manuscript still showing. */}
-        <SheetContent
-          side="right"
-          className="gap-0 lg:hidden"
-          style={{ "--sheet-width": "20rem" } as React.CSSProperties}
-        >
-          <SheetHeader className="border-b p-4">
-            <SheetTitle className="text-sm">Inspector</SheetTitle>
-          </SheetHeader>
-          <InspectorContent
+        {/* Only reachable while focus mode is on, so the toggle IS the exit. */}
+        {focusMode && <FocusExitButton onExit={toggleFocusMode} />}
+        <div className="flex min-h-0 flex-1">
+          {/* Keyed here, not on the workspace: generation state and the
+            uncontrolled-after-mount fields (§4.2) must reset per story. */}
+          <ImageRetryModelsProvider
+            value={{
+              models: imageModels,
+              zdr: story.settings.zdr,
+              // What plain Retry actually draws with — resolved the same way
+              // the server resolves it, so the menu's "current" mark and the
+              // footer name the model the button beside them really runs.
+              currentModelId: story.imageModelId ?? defaultImageModelId,
+            }}
+          >
+            <StoryEditor
+              key={story.id}
+              story={story}
+              composerDraft={composerDraft}
+              serverDraft={serverDraft}
+              lorebookEntries={lorebookEntries}
+              models={models}
+              profiles={profiles}
+              defaultProfileId={defaultProfileId}
+              attachRef={attachRef}
+              imageAttachRef={imageAttachRef}
+              deriveAttachRef={deriveAttachRef}
+              draftResyncRef={draftResyncRef}
+            />
+          </ImageRetryModelsProvider>
+          <InspectorPanel
             story={story}
             lorebookEntries={lorebookEntries}
             models={models}
@@ -257,10 +229,41 @@ export function StoryWorkspace({
             requireZdr={requireZdr}
             tab={inspectorTab}
             onTabChange={setInspectorTab}
+            collapsed={!inspectorOpen || focusMode}
           />
-        </SheetContent>
-      </Sheet>
-    </div>
+        </div>
+
+        <Sheet open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
+          {/* Full-bleed on a phone, 20rem from sm up; see SheetContent. The
+            inspector is the densest surface in the app — three segments, a
+            status strip, and two comboboxes — and it was being read through a
+            three-quarter-width slot with the manuscript still showing. */}
+          <SheetContent
+            side="right"
+            className="gap-0 lg:hidden"
+            style={{ "--sheet-width": "20rem" } as React.CSSProperties}
+          >
+            <SheetHeader className="border-b p-4">
+              <SheetTitle className="text-sm">Inspector</SheetTitle>
+            </SheetHeader>
+            <InspectorContent
+              story={story}
+              lorebookEntries={lorebookEntries}
+              models={models}
+              imageModels={imageModels}
+              imageModelPrice={imageModelPrice}
+              defaultImageModelId={defaultImageModelId}
+              profiles={profiles}
+              defaultProfileId={defaultProfileId}
+              cardsDefaultInstructions={cardsDefaultInstructions}
+              requireZdr={requireZdr}
+              tab={inspectorTab}
+              onTabChange={setInspectorTab}
+            />
+          </SheetContent>
+        </Sheet>
+      </div>
+    </StoryEngineProvider>
   )
 }
 
@@ -619,6 +622,8 @@ function StoryEditor({
   // is working in portrait until they say otherwise.
   const [aspectRatio, setAspectRatio] = React.useState<ImageAspectRatio>("16:9")
 
+  const turnLines = useTurnLines(lorebookEntries)
+
   const generation = useGeneration(story, {
     // The composer clears the moment a move dispatches, so until the server has
     // written the row the textarea is the only copy of what the writer typed.
@@ -742,6 +747,7 @@ function StoryEditor({
       <div ref={shellRef} className="relative flex min-w-0 flex-1 flex-col">
         <StoryCanvas
           story={story}
+          turnLines={turnLines}
           status={generation.status}
           busy={generation.busy}
           streamingText={generation.streamingText}
@@ -1013,13 +1019,18 @@ function useInspectorOpen(): [boolean, (open: boolean) => void] {
  * the segments feel like they reset themselves.
  */
 function useInspectorTab(): [InspectorTab, (tab: InspectorTab) => void] {
-  const [tab, setTab] = React.useState<InspectorTab>("prompt")
+  const [tab, setTab] = React.useState<InspectorTab>("story")
 
   // Read after mount, for the same reason as useInspectorOpen: the server has
   // no localStorage, so seeding state from it would desync hydration.
   useIsomorphicLayoutEffect(() => {
     const saved = window.localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY)
-    if (saved === "prompt" || saved === "model" || saved === "lore") {
+    if (
+      saved === "story" ||
+      saved === "prompt" ||
+      saved === "model" ||
+      saved === "lore"
+    ) {
       setTab(saved)
     }
   }, [])

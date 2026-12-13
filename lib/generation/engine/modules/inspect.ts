@@ -10,6 +10,7 @@ import "server-only"
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte } from "drizzle-orm"
 
 import { getDb } from "@/lib/db/client"
+import { readLiveLoreEntities } from "@/lib/db/lore"
 import {
   engineStateEffects,
   generationCalls,
@@ -24,12 +25,14 @@ import { BuiltinRefusal } from "../runtime/builtins"
 import type { RuntimeDiagnostic, RuntimeIssue } from "../runtime/types"
 import { openScriptHost, scriptSandboxEnabled } from "../sandbox"
 import { openEngineStateRun } from "../state"
-import { decodeOps, type OwnedStateOp } from "../state/ops"
+import { decodeOps, type OwnedStateOp, type StateField } from "../state/ops"
+import { readLiveEffects } from "../state/storage"
 import type { EngineStage, ToolFailure } from "../turn"
 import { RequiredOperationError } from "../types"
 import {
   collectCells,
   diffCells,
+  foldSharedState,
   type CellChange,
   type InspectedCell,
 } from "./diagnose"
@@ -161,6 +164,32 @@ export async function readStoryEngineState(
       prepared.stateFields
     ),
   })
+}
+
+/**
+ * The live story and entity cells of `fields`, and what each live passage
+ * changed, read from one snapshot.
+ */
+export async function readSharedState(
+  storyId: string,
+  fields: readonly StateField[]
+) {
+  const db = await getDb()
+  const { effects, entities } = await db.transaction(
+    async (tx) => ({
+      effects: await readLiveEffects(tx, storyId),
+      entities: await readLiveLoreEntities(tx, storyId),
+    }),
+    { isolationLevel: "repeatable read", accessMode: "read only" }
+  )
+  return foldSharedState(
+    effects.map((row) => ({
+      entryId: row.entryId,
+      ops: decodeOps(row.opsJson),
+    })),
+    fields,
+    entities
+  )
 }
 
 export interface LedgerRound {

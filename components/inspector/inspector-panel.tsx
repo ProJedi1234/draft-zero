@@ -5,6 +5,7 @@ import * as React from "react"
 import { LoreSection } from "@/components/inspector/sections/lore-section"
 import { ModelSection } from "@/components/inspector/sections/model-section"
 import { PromptSection } from "@/components/inspector/sections/prompt-section"
+import { StorySection } from "@/components/inspector/sections/story-section"
 import { StatusStrip } from "@/components/inspector/status-strip"
 import { OfflineInert } from "@/components/offline/offline-inert"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -21,14 +22,15 @@ import type {
 import { cn } from "@/lib/utils"
 
 /**
- * The three questions the panel answers, in the order a writer asks them:
- * what the model reads, what runs it, and what got pulled in.
+ * The four questions the panel answers, in the order a writer asks them: what
+ * the story is tracking, what the model reads, what runs it, and what got
+ * pulled in.
  *
  * They are also the rule for where a new control goes. The panel spent nine
  * days growing by appending because it had no such rule, and the last feature
  * to arrive left one of its own settings unbuilt for want of a home.
  */
-export type InspectorTab = "prompt" | "model" | "lore"
+export type InspectorTab = "story" | "prompt" | "model" | "lore"
 
 export function InspectorPanel({
   story,
@@ -155,7 +157,7 @@ export function InspectorContent({
 }
 
 /**
- * Three segments over a pinned status strip.
+ * Four segments over a pinned status strip.
  *
  * The model state is held here rather than inside <ModelSection> because the
  * strip reads it too — it prints the live model identity and the context window,
@@ -212,6 +214,9 @@ function InspectorSections({
             mid-sentence. */}
         <div className="shrink-0 px-3 pt-3 sheet-typing:hidden">
           <TabsList className="h-9 w-full">
+            <TabsTrigger value="story" className="px-2 text-[0.6875rem]">
+              Story
+            </TabsTrigger>
             <TabsTrigger value="prompt" className="px-2 text-[0.6875rem]">
               Prompt
             </TabsTrigger>
@@ -259,13 +264,24 @@ function InspectorSections({
             unmount a field mid-edit — useAutosave would flush on the way out
             and the uncontrolled textarea would remount from props — and each
             section keeps its own scroll offset this way. */}
+        <TabsContent value="story" keepMounted className="min-h-0 flex-1">
+          <ScrollArea className="h-full">
+            <OfflineInert className="px-4 py-4">
+              <StorySection
+                story={story}
+                lorebookEntries={lorebookEntries}
+                models={models}
+                zdr={settings.zdr || accountEnforced}
+                cardsDefaultInstructions={cardsDefaultInstructions}
+              />
+            </OfflineInert>
+          </ScrollArea>
+        </TabsContent>
+
         <TabsContent value="prompt" keepMounted className="min-h-0 flex-1">
           <ScrollArea className="h-full">
             <OfflineInert className="px-4 py-4">
-              <PromptSection
-                cardsDefaultInstructions={cardsDefaultInstructions}
-                story={story}
-              />
+              <PromptSection story={story} />
             </OfflineInert>
           </ScrollArea>
         </TabsContent>

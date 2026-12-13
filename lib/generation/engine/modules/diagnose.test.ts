@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
+import { z } from "zod"
 
-import { checkManifest, diffCells } from "./diagnose"
+import type { OwnedStateOp, StateAddress } from "../state/ops"
+import { checkManifest, diffCells, foldSharedState } from "./diagnose"
 import { manifestFixture } from "./fixtures"
 
 test("checkManifest lists every problem with its path", () => {
@@ -54,4 +56,62 @@ test("diffCells ignores reordered object keys", () => {
     value,
   })
   expect(diffCells([cell({ a: 1, b: 2 })], [cell({ b: 2, a: 1 })])).toEqual([])
+})
+
+test("foldSharedState keeps shared cells and reports each passage's changes", () => {
+  const field = (scope: "story" | "entity" | "module", key: string) => ({
+    scope,
+    key,
+    moduleId: "purse",
+    schema: z.any(),
+  })
+  const set = (
+    address: StateAddress,
+    value: number,
+    extra: { moduleId?: string; entityIncarnation?: string } = {}
+  ): OwnedStateOp => ({
+    moduleId: "purse",
+    op: { type: "set", address, value },
+    ...extra,
+  })
+  const coins: StateAddress = { scope: "story", key: "coins" }
+  const debt: StateAddress = { scope: "entity", entityId: "tam", key: "debt" }
+  const live = "00000000-0000-4000-8000-000000000001"
+  const gone = "00000000-0000-4000-8000-000000000002"
+  const { cells, turns } = foldSharedState(
+    [
+      {
+        entryId: "p1",
+        ops: [
+          set(coins, 100),
+          set({ scope: "module", key: "ledger" }, 1),
+          set(coins, 999, { moduleId: "intruder" }),
+          set(debt, 5, { entityIncarnation: gone }),
+        ],
+      },
+      {
+        entryId: "p2",
+        ops: [set(coins, 60), set(debt, 7, { entityIncarnation: live })],
+      },
+      { entryId: "p3", ops: [set(coins, 60)] },
+    ],
+    [
+      field("story", "coins"),
+      field("entity", "debt"),
+      field("module", "ledger"),
+    ],
+    new Map([["tam", live]])
+  )
+  expect(cells.map((c) => [c.address.key, c.value])).toEqual([
+    ["coins", 60],
+    ["debt", 7],
+  ])
+  const summary = (id: string) =>
+    turns.get(id)?.map((c) => [c.address.key, c.before?.value, c.after?.value])
+  expect(summary("p1")).toEqual([["coins", undefined, 100]])
+  expect(summary("p2")).toEqual([
+    ["coins", 100, 60],
+    ["debt", undefined, 7],
+  ])
+  expect(turns.has("p3")).toBe(false)
 })
