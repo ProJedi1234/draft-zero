@@ -14,6 +14,7 @@ import {
 import { resolveGenerationSettings } from "@/lib/generation/resolve"
 import type {
   AppSettings,
+  EntryAgentCost,
   EntryGeneration,
   GenerationBaseline,
   GalleryImage,
@@ -147,7 +148,10 @@ export interface EntryCost {
   /** Decimal string from Postgres `numeric`, or null when the call went unpriced. */
   costUsd: string | null
   reasoningTokens: number | null
+  cachedPromptTokens?: number | null
+  cacheWriteTokens?: number | null
   status: SettledCallStatus | null
+  agent?: EntryAgentCost | null
 }
 
 /**
@@ -197,6 +201,9 @@ export function toStoryEntry(
     costUsd: cost?.costUsd ?? null,
     reasoningTokens: cost?.reasoningTokens ?? null,
     callStatus: cost?.status ?? null,
+    agentCost: cost?.agent ?? null,
+    cachedPromptTokens: cost?.cachedPromptTokens ?? null,
+    cacheWriteTokens: cost?.cacheWriteTokens ?? null,
     createdAt: row.createdAt,
   }
 }

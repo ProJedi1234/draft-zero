@@ -21,6 +21,7 @@ function turn(
     position,
     takeUsd,
     rerollUsd: null,
+    agentUsd: null,
     rerolls: 0,
     worldUsd: null,
     cardsUsd: null,
@@ -74,6 +75,19 @@ describe("turn figures", () => {
     )
     expect(figures.known).toBe(true)
     expect(turnTotal(figures)).toBeCloseTo(0.033, 10)
+  })
+
+  test("an engine turn adds its agent rounds, and they alone can price it", () => {
+    const figures = turnFigures(turn(3, "0.010", { agentUsd: "0.014" }))
+    expect(figures.agent).toBeCloseTo(0.014, 10)
+    expect(turnTotal(figures)).toBeCloseTo(0.024, 10)
+
+    const [bucket] = bucketTurns(
+      [turn(1, null, { agentUsd: "0.002" }), turn(2, null)],
+      2
+    )
+    expect(bucket.known).toBe(true)
+    expect(bucket.agent).toBeCloseTo(0.002, 10)
   })
 
   test("buckets keep their first and last passage for the tooltip", () => {

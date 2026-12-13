@@ -20,6 +20,7 @@ interface FakeAggregate {
     completionTokens: number
     reasoningTokens: number
     cachedPromptTokens: number
+    cacheWriteTokens: number
   }[]
   totals: {
     calls: number
@@ -29,6 +30,7 @@ interface FakeAggregate {
     completionTokens: number
     reasoningTokens: number
     cachedPromptTokens: number
+    cacheWriteTokens: number
   }
 }
 
@@ -40,6 +42,7 @@ const ZERO_TOTALS = {
   completionTokens: 0,
   reasoningTokens: 0,
   cachedPromptTokens: 0,
+  cacheWriteTokens: 0,
 }
 
 const getStoryTitleMock = mock(
@@ -126,6 +129,7 @@ describe("usage", () => {
           completionTokens: 8000,
           reasoningTokens: 500,
           cachedPromptTokens: 12000,
+          cacheWriteTokens: 3000,
         },
       ],
       totals: {
@@ -136,6 +140,7 @@ describe("usage", () => {
         completionTokens: 8000,
         reasoningTokens: 500,
         cachedPromptTokens: 12000,
+        cacheWriteTokens: 3000,
       },
     }))
     const handler = registeredHandler()
@@ -152,6 +157,9 @@ describe("usage", () => {
     expect(data.groups[0]?.key).toBe("anthropic/claude-sonnet-5")
     expect(data.totals.costUsd).toBe(1.2345)
     expect(data.totals.calls).toBe(12)
+    expect(
+      (data.totals as unknown as { cacheWriteTokens: number }).cacheWriteTokens
+    ).toBe(3000)
     // No since/until passed — the resolved window reports the "all time" empty
     // string, not a fabricated bound.
     expect(data.window).toEqual({ since: "", until: "" })
@@ -169,6 +177,7 @@ describe("usage", () => {
           completionTokens: 0,
           reasoningTokens: 0,
           cachedPromptTokens: 0,
+          cacheWriteTokens: 0,
         },
         {
           key: "b",
@@ -179,6 +188,7 @@ describe("usage", () => {
           completionTokens: 0,
           reasoningTokens: 0,
           cachedPromptTokens: 0,
+          cacheWriteTokens: 0,
         },
       ],
       totals: {
@@ -189,6 +199,7 @@ describe("usage", () => {
         completionTokens: 0,
         reasoningTokens: 0,
         cachedPromptTokens: 0,
+        cacheWriteTokens: 0,
       },
     }))
     const handler = registeredHandler()

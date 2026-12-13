@@ -34,6 +34,7 @@ const EMPTY_USAGE = {
     completionTokens: 0,
     reasoningTokens: 0,
     cachedPromptTokens: 0,
+    cacheWriteTokens: 0,
   },
 }
 

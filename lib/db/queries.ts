@@ -30,6 +30,7 @@ import { DEFAULT_GENERATION_SETTINGS } from "@/lib/mock-data"
 import type {
   AppSettings,
   ComposerDraft,
+  EntryAgentCost,
   GalleryImage,
   GenerationBaseline,
   LorebookEntry,
@@ -534,36 +535,24 @@ export async function listOlderEntries(
   const hasMore = rowsDesc.length > limit
   const rows = rowsDesc.slice(0, limit).reverse()
 
-  const costRows =
+  const entryIds = rows.map((row) => row.id)
+  const [costRows, agentCosts] =
     rows.length === 0
-      ? []
-      : await db
-          .select({
-            storyEntryId: generationCalls.storyEntryId,
-            costUsd: generationCalls.costUsd,
-            reasoningTokens: generationCalls.reasoningTokens,
-            status: generationCalls.status,
-          })
-          .from(generationCalls)
-          .where(
-            and(
-              eq(generationCalls.storyId, storyId),
-              inArray(
-                generationCalls.storyEntryId,
-                rows.map((row) => row.id)
-              ),
-              ne(generationCalls.status, "streaming")
-            )
-          )
-  const costs = new Map<string, EntryCost>()
-  for (const row of costRows) {
-    if (row.storyEntryId === null) continue
-    costs.set(row.storyEntryId, {
-      costUsd: row.costUsd,
-      reasoningTokens: row.reasoningTokens,
-      status: row.status as SettledCallStatus,
-    })
-  }
+      ? [[], new Map<string, EntryAgentCost>()]
+      : await Promise.all([
+          db
+            .select(entryCostColumns)
+            .from(generationCalls)
+            .where(
+              and(
+                eq(generationCalls.storyId, storyId),
+                inArray(generationCalls.storyEntryId, entryIds),
+                ne(generationCalls.status, "streaming")
+              )
+            ),
+          readAgentCosts(db, storyId, entryIds),
+        ])
+  const costs = toEntryCosts(costRows, agentCosts)
 
   return {
     entries: rows.map((row) =>
@@ -580,6 +569,87 @@ export async function listOlderEntries(
     windowStartPosition: rows[0]?.position ?? null,
     hasMore,
   }
+}
+
+/** The narrator call's columns a passage's cost chip reads. */
+const entryCostColumns = {
+  storyEntryId: generationCalls.storyEntryId,
+  costUsd: generationCalls.costUsd,
+  reasoningTokens: generationCalls.reasoningTokens,
+  cachedPromptTokens: generationCalls.cachedPromptTokens,
+  cacheWriteTokens: generationCalls.cacheWriteTokens,
+  status: generationCalls.status,
+}
+
+function toEntryCosts(
+  rows: {
+    storyEntryId: string | null
+    costUsd: string | null
+    reasoningTokens: number | null
+    cachedPromptTokens: number | null
+    cacheWriteTokens: number | null
+    status: string
+  }[],
+  agentCosts: ReadonlyMap<string, EntryAgentCost>
+): Map<string, EntryCost> {
+  const costs = new Map<string, EntryCost>()
+  for (const row of rows) {
+    if (row.storyEntryId === null) continue
+    costs.set(row.storyEntryId, {
+      costUsd: row.costUsd,
+      reasoningTokens: row.reasoningTokens,
+      cachedPromptTokens: row.cachedPromptTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
+      status: row.status as SettledCallStatus,
+      agent: agentCosts.get(row.storyEntryId) ?? null,
+    })
+  }
+  return costs
+}
+
+/**
+ * Agent-round totals per engine passage, keyed by entry id.
+ *
+ * An engine passage's entry id is its run id, so its narrator row (by
+ * story_entry_id) and its agent rounds (by run_id) share one grouping key and
+ * the total is summed in SQL. Passages with no agent rounds are absent.
+ */
+async function readAgentCosts(
+  db: DrizzleDb,
+  storyId: string,
+  entryIds?: readonly string[]
+): Promise<Map<string, EntryAgentCost>> {
+  const key = sql<string>`coalesce(${generationCalls.runId}, ${generationCalls.storyEntryId})`
+  const agent = sql`${generationCalls.role} = 'agent'`
+  const rows = await db
+    .select({
+      entryId: key,
+      agentUsd: sql<
+        string | null
+      >`(sum(${generationCalls.costUsd}) filter (where ${agent}))::text`,
+      totalUsd: sql<string | null>`sum(${generationCalls.costUsd})::text`,
+      calls: sql<number>`(count(*) filter (where ${agent}))::int`,
+      unpricedCalls: sql<number>`(count(*) filter (where ${agent} and ${generationCalls.costUsd} is null))::int`,
+      cachedPromptTokens: sql<
+        number | null
+      >`sum(${generationCalls.cachedPromptTokens})::float8`,
+      cacheWriteTokens: sql<
+        number | null
+      >`sum(${generationCalls.cacheWriteTokens})::float8`,
+    })
+    .from(generationCalls)
+    .where(
+      and(
+        eq(generationCalls.storyId, storyId),
+        ne(generationCalls.status, "streaming"),
+        entryIds ? inArray(key, [...entryIds]) : sql`${key} is not null`
+      )
+    )
+    .groupBy(key)
+    .having(sql`count(*) filter (where ${agent}) > 0`)
+  return new Map(
+    rows.map(({ entryId, ...cost }) => [entryId, cost satisfies EntryAgentCost])
+  )
 }
 
 async function readManuscriptTail(
@@ -763,6 +833,7 @@ export async function getStory(
     history,
     recap,
     costRows,
+    agentCosts,
     imageCostRows,
     [projectedStory],
   ] = await Promise.all([
@@ -792,12 +863,7 @@ export async function getStory(
     // that. Indexed on (story_id, created_at); in-flight calls are excluded
     // because they have no cost yet and no take.
     db
-      .select({
-        storyEntryId: generationCalls.storyEntryId,
-        costUsd: generationCalls.costUsd,
-        reasoningTokens: generationCalls.reasoningTokens,
-        status: generationCalls.status,
-      })
+      .select(entryCostColumns)
       .from(generationCalls)
       .where(
         and(
@@ -806,6 +872,7 @@ export async function getStory(
           ne(generationCalls.status, "streaming")
         )
       ),
+    readAgentCosts(db, id),
     // The same read for pictures — see the imageCosts map below. A separate
     // SELECT rather than a UNION: they key by different columns, and an
     // image billed per megapixel has no business being summed with a
@@ -828,15 +895,7 @@ export async function getStory(
     projectAtmospheres(db, [storyRow]),
   ])
 
-  const costs = new Map<string, EntryCost>()
-  for (const row of costRows) {
-    if (row.storyEntryId === null) continue
-    costs.set(row.storyEntryId, {
-      costUsd: row.costUsd,
-      reasoningTokens: row.reasoningTokens,
-      status: row.status as SettledCallStatus,
-    })
-  }
+  const costs = toEntryCosts(costRows, agentCosts)
 
   const imageCosts = new Map<string, ImageCost>()
   // Slot totals, summed with the ledger's own decimal arithmetic rather than in
@@ -1461,6 +1520,8 @@ export interface UsageGroupRow {
   reasoningTokens: number
   /** Subset of promptTokens the provider reported as cache hits. */
   cachedPromptTokens: number
+  /** Prompt tokens the provider reported writing to its cache. */
+  cacheWriteTokens: number
 }
 
 export interface UsageAggregate {
@@ -1476,6 +1537,7 @@ const ZERO_USAGE_TOTALS: Omit<UsageGroupRow, "key"> = {
   completionTokens: 0,
   reasoningTokens: 0,
   cachedPromptTokens: 0,
+  cacheWriteTokens: 0,
 }
 
 const usageSettled = ne(generationCalls.status, "streaming")
@@ -1483,10 +1545,12 @@ const usageSettled = ne(generationCalls.status, "streaming")
 const usageCostUsd = sql<string>`coalesce(sum(${generationCalls.costUsd}), 0)::text`
 const usageCalls = sql<number>`count(*)::int`
 const usageUnpricedCalls = sql<number>`count(*) filter (where ${generationCalls.costUsd} is null)::int`
-const usagePromptTokens = sql<number>`coalesce(sum(${generationCalls.promptTokens}), 0)::int`
-const usageCompletionTokens = sql<number>`coalesce(sum(${generationCalls.completionTokens}), 0)::int`
-const usageReasoningTokens = sql<number>`coalesce(sum(${generationCalls.reasoningTokens}), 0)::int`
-const usageCachedPromptTokens = sql<number>`coalesce(sum(${generationCalls.cachedPromptTokens}), 0)::int`
+// float8, not int: an ::int cast of sum() overflows past 2.1B tokens.
+const usagePromptTokens = sql<number>`coalesce(sum(${generationCalls.promptTokens}), 0)::float8`
+const usageCompletionTokens = sql<number>`coalesce(sum(${generationCalls.completionTokens}), 0)::float8`
+const usageReasoningTokens = sql<number>`coalesce(sum(${generationCalls.reasoningTokens}), 0)::float8`
+const usageCachedPromptTokens = sql<number>`coalesce(sum(${generationCalls.cachedPromptTokens}), 0)::float8`
+const usageCacheWriteTokens = sql<number>`coalesce(sum(${generationCalls.cacheWriteTokens}), 0)::float8`
 
 /**
  * The day a call landed, as `YYYY-MM-DD` off its raw ISO `created_at` text —
@@ -1536,6 +1600,7 @@ export async function getUsageAggregate(options: {
             completionTokens: usageCompletionTokens,
             reasoningTokens: usageReasoningTokens,
             cachedPromptTokens: usageCachedPromptTokens,
+            cacheWriteTokens: usageCacheWriteTokens,
           })
           .from(generationCalls)
           .leftJoin(stories, eq(stories.id, generationCalls.storyId))
@@ -1557,6 +1622,7 @@ export async function getUsageAggregate(options: {
             completionTokens: usageCompletionTokens,
             reasoningTokens: usageReasoningTokens,
             cachedPromptTokens: usageCachedPromptTokens,
+            cacheWriteTokens: usageCacheWriteTokens,
           })
           .from(generationCalls)
           .where(scope)
@@ -1578,6 +1644,7 @@ export async function getUsageAggregate(options: {
       completionTokens: usageCompletionTokens,
       reasoningTokens: usageReasoningTokens,
       cachedPromptTokens: usageCachedPromptTokens,
+      cacheWriteTokens: usageCacheWriteTokens,
     })
     .from(generationCalls)
     .where(scope)

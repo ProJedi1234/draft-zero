@@ -16,6 +16,7 @@ const MAX_STEP = 12
 export interface TurnFigures {
   take: number
   reroll: number
+  agent: number
   world: number
   cards: number
   /** False when no call in the turn was priced, so zero means "unknown". */
@@ -31,19 +32,27 @@ function parse(usd: string | null): number | null {
 export function turnFigures(row: TurnSpendRow): TurnFigures {
   const take = parse(row.takeUsd)
   const reroll = parse(row.rerollUsd)
+  const agent = parse(row.agentUsd ?? null)
   const world = parse(row.worldUsd)
   const cards = parse(row.cardsUsd ?? null)
   return {
     take: take ?? 0,
     reroll: reroll ?? 0,
+    agent: agent ?? 0,
     world: world ?? 0,
     cards: cards ?? 0,
-    known: take !== null || reroll !== null || world !== null || cards !== null,
+    known: [take, reroll, agent, world, cards].some((usd) => usd !== null),
   }
 }
 
 export function turnTotal(figures: TurnFigures): number {
-  return figures.take + figures.reroll + figures.world + figures.cards
+  return (
+    figures.take +
+    figures.reroll +
+    figures.agent +
+    figures.world +
+    figures.cards
+  )
 }
 
 export interface StripLayout {
@@ -82,6 +91,7 @@ export function bucketTurns(
     const bucket: TurnBucket = {
       take: 0,
       reroll: 0,
+      agent: 0,
       world: 0,
       cards: 0,
       known: false,
@@ -92,6 +102,7 @@ export function bucketTurns(
       const figures = turnFigures(row)
       bucket.take += figures.take
       bucket.reroll += figures.reroll
+      bucket.agent += figures.agent
       bucket.world += figures.world
       bucket.cards += figures.cards
       bucket.known ||= figures.known
