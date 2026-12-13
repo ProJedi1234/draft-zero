@@ -2,8 +2,13 @@
 // bounded state cells, and the ledger rounds that belong to one take.
 import { isDeepStrictEqual } from "node:util"
 
-import type { StateAddress, StateField } from "../state/ops"
-import type { StateCell } from "../state/overlay"
+import type { OwnedStateOp, StateAddress, StateField } from "../state/ops"
+import {
+  fieldKey,
+  hasEntity,
+  stateDeclarations,
+  type StateCell,
+} from "../state/overlay"
 import { moduleManifest, type ModuleManifest } from "./manifest"
 
 const MAX_PROBLEMS = 12
@@ -109,6 +114,42 @@ export function diffCells(
       before: boundCell(prior),
     })
   return changes
+}
+
+/**
+ * Replays committed effects in manuscript order under the overlay's ownership
+ * and entity rules. Returns the live story and entity cells, and what each
+ * passage changed. Module-private cells are left out.
+ */
+export function foldSharedState(
+  effects: readonly { entryId: string; ops: readonly OwnedStateOp[] }[],
+  fields: readonly StateField[],
+  entities: ReadonlyMap<string, string>
+): { cells: InspectedCell[]; turns: Map<string, CellChange[]> } {
+  const declarations = stateDeclarations(fields)
+  const cells = new Map<string, InspectedCell>()
+  const turns = new Map<string, CellChange[]>()
+  for (const { entryId, ops } of effects) {
+    const before = new Map<string, InspectedCell | undefined>()
+    for (const owned of ops) {
+      const { moduleId: owner, op } = owned
+      const { address } = op
+      if (address.scope === "module") continue
+      if (declarations.get(fieldKey(address, owner))?.moduleId !== owner)
+        continue
+      if (!hasEntity(owned, entities)) continue
+      const id = JSON.stringify(address)
+      if (!before.has(id)) before.set(id, cells.get(id))
+      if (op.type === "delete") cells.delete(id)
+      else cells.set(id, { owner, address, value: op.value })
+    }
+    const changes = diffCells(
+      [...before.values()].filter((cell) => cell !== undefined),
+      [...before.keys()].flatMap((id) => cells.get(id) ?? [])
+    )
+    if (changes.length > 0) turns.set(entryId, changes)
+  }
+  return { cells: [...cells.values()].map(boundCell), turns }
 }
 
 export function boundCell({ value, ...cell }: InspectedCell): InspectedCell {

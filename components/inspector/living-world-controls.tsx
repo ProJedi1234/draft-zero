@@ -10,7 +10,6 @@ import { updateStoryMeta } from "@/lib/actions/stories"
 import { PACING_MAX_CHARS } from "@/lib/services/world.schema"
 import { CARD_INSTRUCTIONS_MAX_CHARS } from "@/lib/services/cards.schema"
 import type { Story } from "@/lib/types"
-import { WorldSection } from "./sections/world-section"
 
 export function LivingWorldControls({
   story,
@@ -109,11 +108,6 @@ function FeatureControl({
             })
           }
         />
-      )}
-      {!cards && (
-        <div hidden={!enabled.value}>
-          <WorldSection storyId={story.id} enabled={enabled.value} />
-        </div>
       )}
     </div>
   )

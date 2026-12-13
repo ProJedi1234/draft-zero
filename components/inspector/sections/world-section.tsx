@@ -6,10 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Separator } from "@/components/ui/separator"
 import { useServerSyncedValue } from "@/hooks/use-server-synced"
 import { WorldProseField } from "@/components/inspector/world-prose-field"
-import { useWorld } from "@/hooks/use-world"
 import { randomId } from "@/lib/id"
 import {
   MIND_MAX_CHARS,
@@ -22,131 +20,119 @@ import type { ActionResult } from "@/lib/types"
 import {
   absoluteMinutes,
   clockTime,
-  worldClockLabel,
+  worldClockText,
   worldDay,
 } from "@/lib/world/clock"
-import { storyChanges } from "@/lib/sync/story-changes"
 
-type Patch = (ops: WorldOp[]) => Promise<ActionResult<{ state: WorldState }>>
+export type WorldPatcher = (
+  ops: WorldOp[]
+) => Promise<ActionResult<{ state: WorldState }>>
 
-export function WorldSection({
-  storyId,
-  enabled,
+/** The story clock as one line, with the form behind Edit. */
+export function WorldClock({
+  minutes,
+  patch,
 }: {
-  storyId: string
-  enabled: boolean
+  minutes: number
+  patch: WorldPatcher
 }) {
-  const { state, error, patch } = useWorld(storyId, enabled)
-  return (
-    <section aria-label="World" className="flex flex-col gap-4">
-      <Separator />
-      <h3 className="text-sm font-medium">World</h3>
-      {error && (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 text-xs text-muted-foreground"
-        >
-          <p>{error}</p>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => storyChanges.publish(storyId)}
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-      {state ? (
-        <>
-          <WorldClock minutes={state.minutes} patch={patch} />
-          {state.npcs.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              No living NPCs. Turn on Living NPC for a character in the lore
-              editor.
-            </p>
-          )}
-          {state.npcs.map((npc) => (
-            <NPCRow key={npc.loreEntryId} npc={npc} patch={patch} />
-          ))}
-        </>
-      ) : (
-        !error && (
-          <p role="status" className="text-xs text-muted-foreground">
-            Loading world…
-          </p>
-        )
-      )}
-    </section>
-  )
-}
-
-function WorldClock({ minutes, patch }: { minutes: number; patch: Patch }) {
   const uid = React.useId()
+  const [open, setOpen] = React.useState(false)
   const [editing, setEditing] = React.useState(false)
   const [pending, startTransition] = React.useTransition()
   const day = useServerSyncedValue(String(worldDay(minutes)), { hold: editing })
   const time = useServerSyncedValue(clockTime(minutes), { hold: editing })
   const absolute = absoluteMinutes(Number(day.value), time.value)
+
+  function close() {
+    setEditing(false)
+    setOpen(false)
+  }
+
   return (
     <form
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault()
         if (absolute === null) return
         startTransition(async () => {
           const result = await patch([{ type: "set-clock", minutes: absolute }])
-          if (result.ok) setEditing(false)
+          if (result.ok) close()
           else toast.error(result.error)
         })
       }}
     >
-      <Label>Clock</Label>
-      <p className="text-sm tabular-nums">{worldClockLabel(minutes)}</p>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <Label htmlFor={`${uid}-day`}>Day</Label>
-          <Input
-            id={`${uid}-day`}
-            type="number"
-            min={1}
-            step={1}
-            required
-            disabled={pending}
-            value={day.value}
-            onChange={(e) => {
-              setEditing(true)
-              day.setLocal(e.target.value)
-            }}
-          />
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <Label htmlFor={`${uid}-time`}>Time</Label>
-          <Input
-            id={`${uid}-time`}
-            type="time"
-            required
-            disabled={pending}
-            value={time.value}
-            onChange={(e) => {
-              setEditing(true)
-              time.setLocal(e.target.value)
-            }}
-          />
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-base font-semibold tabular-nums">
+          {worldClockText(minutes)}
+        </p>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="text-muted-foreground"
+          aria-expanded={open}
+          onClick={() => (open ? close() : setOpen(true))}
+        >
+          {open ? "Cancel" : "Edit"}
+        </Button>
       </div>
-      <Button
-        type="submit"
-        size="sm"
-        variant="outline"
-        disabled={pending || absolute === null}
-      >
-        Set clock
-      </Button>
+      {open && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <Label htmlFor={`${uid}-day`}>Day</Label>
+              <Input
+                id={`${uid}-day`}
+                type="number"
+                min={1}
+                step={1}
+                required
+                disabled={pending}
+                value={day.value}
+                onChange={(e) => {
+                  setEditing(true)
+                  day.setLocal(e.target.value)
+                }}
+              />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <Label htmlFor={`${uid}-time`}>Time</Label>
+              <Input
+                id={`${uid}-time`}
+                type="time"
+                required
+                disabled={pending}
+                value={time.value}
+                onChange={(e) => {
+                  setEditing(true)
+                  time.setLocal(e.target.value)
+                }}
+              />
+            </div>
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={pending || absolute === null}
+          >
+            Set clock
+          </Button>
+        </>
+      )}
     </form>
   )
 }
 
-function NPCRow({ npc, patch }: { npc: NpcState; patch: Patch }) {
+/** A living NPC's thought and memories, editable. */
+export function NpcDetails({
+  npc,
+  patch,
+}: {
+  npc: NpcState
+  patch: WorldPatcher
+}) {
   const uid = React.useId()
   const [text, setText] = React.useState("")
   const [importance, setImportance] = React.useState(3)
@@ -206,8 +192,6 @@ function NPCRow({ npc, patch }: { npc: NpcState; patch: Patch }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <Separator />
-      <h4 className="text-sm font-medium">{npc.name}</h4>
       <WorldProseField
         title="On their mind"
         value={npc.mind}

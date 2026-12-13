@@ -64,6 +64,7 @@ const useIsomorphicLayoutEffect =
 
 export function StoryCanvas({
   story,
+  turnLines,
   status,
   busy,
   streamingText,
@@ -78,6 +79,8 @@ export function StoryCanvas({
   onSuggestion,
 }: {
   story: Story
+  /** What each passage's turn changed, by passage id. */
+  turnLines: ReadonlyMap<string, string>
   status: GenerationStatus
   busy: boolean
   streamingText: string
@@ -753,6 +756,7 @@ export function StoryCanvas({
                     key={item.entry.id}
                     entry={item.entry}
                     storyId={story.id}
+                    turnLine={turnLines.get(item.entry.id)}
                     busy={busy}
                     followingCount={entries.length - 1 - item.index}
                     onRetry={onRetry}

@@ -11,6 +11,14 @@ export function worldClockLabel(minutes: number): string {
   return `Day ${worldDay(minutes)} · ${bucket}`
 }
 
+/** "Day 3, 9:40 PM". */
+export function worldClockText(minutes: number): string {
+  const ofDay = minutes % MINUTES_PER_DAY
+  const hour = Math.floor(ofDay / 60)
+  const minute = `${ofDay % 60}`.padStart(2, "0")
+  return `Day ${worldDay(minutes)}, ${hour % 12 || 12}:${minute} ${hour < 12 ? "AM" : "PM"}`
+}
+
 export function clockTime(minutes: number): string {
   return (
     `${Math.floor((minutes % MINUTES_PER_DAY) / 60)}`.padStart(2, "0") +
