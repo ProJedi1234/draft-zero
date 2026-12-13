@@ -99,7 +99,25 @@ export function StoryEngineProvider({
           }
         )
         const result: ActionResult<unknown> = await response.json()
-        if (result.ok) storyChanges.publish(storyId)
+        if (result.ok) {
+          // Show the saved switch now; the refetch may be slow or fail.
+          setLoaded((previous) =>
+            previous?.storyId === storyId && previous.engine
+              ? {
+                  ...previous,
+                  engine: {
+                    ...previous.engine,
+                    modules: previous.engine.modules.map((module) =>
+                      module.moduleId === moduleId
+                        ? { ...module, enabled }
+                        : module
+                    ),
+                  },
+                }
+              : previous
+          )
+          storyChanges.publish(storyId)
+        }
         return result
       } catch {
         return { ok: false, error: "Couldn't save your changes." }

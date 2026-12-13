@@ -26,6 +26,9 @@ test("formatValue reads lists of counted items", () => {
     ])
   ).toBe("ration ×3, cutter")
   expect(formatValue([])).toBe("None")
+  expect(formatValue([{ name: "horse", age: 6, injured: true }])).toBe(
+    "Name horse, Age 6, Injured Yes"
+  )
 })
 
 test("valueRows gives an object one row per field", () => {

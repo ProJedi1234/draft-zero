@@ -22,6 +22,7 @@ import { useServerSyncedValue } from "@/hooks/use-server-synced"
 import { useStoryEngine } from "@/hooks/use-story-engine"
 import { useWorld } from "@/hooks/use-world"
 import { updateStoryMeta } from "@/lib/actions/stories"
+import { storyChanges } from "@/lib/sync/story-changes"
 import type { EngineValue } from "@/lib/services/engine.schema"
 import type { NpcState } from "@/lib/services/world.schema"
 import { valueRows } from "@/lib/story/turn-effects"
@@ -64,21 +65,28 @@ export function StorySection({
     (worldOn && world.state !== null) ||
     storyValues.length > 0 ||
     characters.length > 0
+  // Only claim nothing is tracked once both reads have answered.
+  const read = engine !== null && (!worldOn || world.state !== null)
+  const failed = (worldOn && world.error) || error
 
   return (
     <div className="space-y-6">
       {worldOn && world.state && (
         <WorldClock minutes={world.state.minutes} patch={world.patch} />
       )}
-      {worldOn && world.error && (
-        <p role="alert" className="text-xs text-muted-foreground">
-          {world.error}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-xs text-muted-foreground">
-          {error}
-        </p>
+      {failed && (
+        <div className="flex items-center justify-between gap-4">
+          <p role="alert" className="text-xs text-muted-foreground">
+            {failed}
+          </p>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => storyChanges.publish(story.id)}
+          >
+            Retry
+          </Button>
+        </div>
       )}
 
       <ModuleValues
@@ -92,7 +100,7 @@ export function StorySection({
         <Characters characters={characters} patch={world.patch} />
       )}
 
-      {!tracked && (
+      {read && !tracked && (
         <p className="text-xs text-muted-foreground">
           Nothing is tracked yet. Living world keeps a clock and each
           character&apos;s memories, and the story engine runs this story&apos;s

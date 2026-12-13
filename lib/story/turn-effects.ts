@@ -33,10 +33,10 @@ function formatItem(value: unknown): string {
   const fields = Object.values(value)
   const name = fields.find((field) => typeof field === "string")
   const count = fields.find(isNumber)
-  if (name === undefined) return formatValue(value)
-  return count === undefined || count === 1
-    ? name
-    : `${name} ×${formatNumber(count)}`
+  // Any other shape keeps every field, so nothing it carries is hidden.
+  if (fields.length !== 2 || name === undefined || count === undefined)
+    return formatValue(value)
+  return count === 1 ? name : `${name} ×${formatNumber(count)}`
 }
 
 export function formatValue(value: unknown): string {
