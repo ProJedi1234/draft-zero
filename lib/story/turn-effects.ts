@@ -27,14 +27,19 @@ function formatNumber(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 2 })
 }
 
+const ITEM_NAME = ["item", "name"]
+const ITEM_COUNT = ["qty", "quantity", "count"]
+
 /** A list item such as `{ item: "ration", qty: 3 }` reads "ration ×3". */
 function formatItem(value: unknown): string {
   if (!isPlain(value)) return formatValue(value)
-  const fields = Object.values(value)
-  const name = fields.find((field) => typeof field === "string")
-  const count = fields.find(isNumber)
+  const keys = Object.keys(value)
+  const nameKey = keys.find((key) => ITEM_NAME.includes(key))
+  const countKey = keys.find((key) => ITEM_COUNT.includes(key))
+  const name = nameKey && value[nameKey]
+  const count = countKey && value[countKey]
   // Any other shape keeps every field, so nothing it carries is hidden.
-  if (fields.length !== 2 || name === undefined || count === undefined)
+  if (keys.length !== 2 || typeof name !== "string" || !isNumber(count))
     return formatValue(value)
   return count === 1 ? name : `${name} ×${formatNumber(count)}`
 }

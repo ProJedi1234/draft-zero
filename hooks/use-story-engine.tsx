@@ -109,7 +109,8 @@ export function StoryEngineProvider({
                     ...previous.engine,
                     modules: previous.engine.modules.map((module) =>
                       module.moduleId === moduleId
-                        ? { ...module, enabled }
+                        ? // Assume it binds; the refetch brings any real binding issue.
+                          { ...module, enabled, bound: enabled }
                         : module
                     ),
                   },
