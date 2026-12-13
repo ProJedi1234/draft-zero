@@ -83,7 +83,11 @@ export async function reconcileCall(
     if (record.native_tokens_reasoning != null) {
       patch.reasoningTokens = record.native_tokens_reasoning
     }
-    if (record.native_tokens_cached != null) {
+    // Cache share divides reads by prompt tokens, so a read count needs its prompt count.
+    if (
+      record.native_tokens_cached != null &&
+      record.native_tokens_prompt != null
+    ) {
       patch.cachedPromptTokens = record.native_tokens_cached
     }
     // The endpoint that actually served the call — the thing this lookup knows

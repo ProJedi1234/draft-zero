@@ -50,16 +50,6 @@ describe("cache figures", () => {
     ).toBe("<1%")
   })
 
-  test("reads from a row with no prompt count never push the share past 100%", () => {
-    expect(
-      cacheReadShare({
-        cachedPromptTokens: 1500,
-        cacheWriteTokens: null,
-        cacheReportedPromptTokens: 1000,
-      })
-    ).toBe("100%")
-  })
-
   test("writes alone still show", () => {
     expect(
       formatCacheLine({

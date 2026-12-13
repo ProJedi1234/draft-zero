@@ -566,6 +566,7 @@ describe("reconcileCall", () => {
             native_tokens_prompt: null,
             native_tokens_completion: null,
             native_tokens_reasoning: null,
+            native_tokens_cached: 3800,
           },
         },
       },
@@ -581,6 +582,8 @@ describe("reconcileCall", () => {
       "promptTokens",
       "completionTokens",
       "reasoningTokens",
+      // Reads without their prompt count would skew the cache share.
+      "cachedPromptTokens",
     ]) {
       expect(call.set).not.toHaveProperty(key)
     }

@@ -25,9 +25,7 @@ function percent(fraction: number): string {
 export function cacheReadShare(totals: CacheTotals): string | null {
   if (totals.cachedPromptTokens === null) return null
   if (!(totals.cacheReportedPromptTokens > 0)) return null
-  // A reconciled abort can report cached tokens without its prompt count.
-  const share = totals.cachedPromptTokens / totals.cacheReportedPromptTokens
-  return percent(Math.min(share, 1))
+  return percent(totals.cachedPromptTokens / totals.cacheReportedPromptTokens)
 }
 
 /** "1.1M cached (75%) · 96.4k written", or null when nothing was reported. */
