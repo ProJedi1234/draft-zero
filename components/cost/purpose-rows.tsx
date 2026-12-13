@@ -83,7 +83,8 @@ function Detail({
     case "story": {
       const take = partOf(row, "take")
       const reroll = partOf(row, "reroll")
-      if (!reroll) {
+      const agent = partOf(row, "agent")
+      if (!reroll && !agent) {
         const each = perCall(row)
         return (
           <Note>
@@ -93,7 +94,7 @@ function Detail({
         )
       }
       const takeEach = take ? perCall(take) : null
-      const rerollEach = perCall(reroll)
+      const rerollEach = reroll ? perCall(reroll) : null
       return (
         <>
           {take ? (
@@ -103,11 +104,20 @@ function Detail({
               amount={usd(take)}
             />
           ) : null}
-          <Line
-            fill={partFill("reroll")}
-            label={`re-rolls · ${reroll.calls}`}
-            amount={usd(reroll)}
-          />
+          {reroll ? (
+            <Line
+              fill={partFill("reroll")}
+              label={`re-rolls · ${reroll.calls}`}
+              amount={usd(reroll)}
+            />
+          ) : null}
+          {agent ? (
+            <Line
+              fill={partFill("agent")}
+              label={`agent · ${plural(agent.calls, "round")}`}
+              amount={usd(agent)}
+            />
+          ) : null}
           {takeEach !== null && rerollEach !== null && takeEach > 0 ? (
             <Note>
               {formatUsd(rerollEach)} a re-roll,{" "}

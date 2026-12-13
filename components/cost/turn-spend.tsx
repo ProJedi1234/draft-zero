@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils"
 import { MICRO_LABEL } from "@/components/cost/micro-label"
 import {
   partFill,
+  partInk,
   purposeInk,
   SpendSwatch,
 } from "@/components/cost/spend-swatch"
@@ -29,6 +30,7 @@ const STUB_HEIGHT = 1
 const SEGMENTS = [
   { key: "take", part: "take", label: "story" },
   { key: "reroll", part: "reroll", label: "re-rolls" },
+  { key: "agent", part: "agent", label: "agent" },
   { key: "cards", part: "cards", label: "auto-cards" },
   { key: "world", part: "world", label: "world" },
 ] as const satisfies readonly {
@@ -199,7 +201,7 @@ function TurnStrip({
                   className="fill-muted-foreground/40"
                 />
               ) : (
-                SEGMENTS.map(({ key }) => {
+                SEGMENTS.map(({ key, part }) => {
                   const height = (bucket[key] / peak) * PLOT_HEIGHT
                   if (height < 1) return null
                   // A 1px surface gap between stacked segments.
@@ -216,11 +218,7 @@ function TurnStrip({
                       fill={
                         key === "reroll" ? `url(#${hatchId})` : "currentColor"
                       }
-                      className={
-                        key === "world" || key === "cards"
-                          ? purposeInk("memory")
-                          : purposeInk("story")
-                      }
+                      className={partInk(part)}
                     />
                   )
                 })
@@ -262,7 +260,8 @@ function TurnStrip({
 }
 
 /**
- * What each turn cost, story and the world pass it caused stacked together.
+ * What each turn cost, story, agent rounds and the world pass it caused stacked
+ * together.
  * A short story lists its turns, and each row jumps to its passage. A long one
  * gets a strip of fixed-width bars that never stretch to fill the panel.
  */
