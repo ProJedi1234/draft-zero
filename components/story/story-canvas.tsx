@@ -16,7 +16,11 @@ import { Prose } from "@/components/story/prose"
 import { StoryEntryBlock } from "@/components/story/story-entry-block"
 import { ImageBlock } from "@/components/story/image-block"
 import { TurnDetails, TurnViews } from "@/components/story/turn-details"
-import type { TurnProgress } from "@/lib/story/turn-progress"
+import {
+  manuscriptTurns,
+  turnFailed,
+  type TurnProgress,
+} from "@/lib/story/turn-progress"
 import { useStoryEngine } from "@/hooks/use-story-engine"
 import { useTurnDisplay } from "@/hooks/use-turn-display"
 import { StreamingBlock } from "@/components/story/streaming-block"
@@ -289,14 +293,23 @@ export function StoryCanvas({
 
   const { engine } = useStoryEngine()
   const display = useTurnDisplay()
-  const recent = engine?.recentTurns ?? []
-  const current = progress ?? (!live ? recent[0] : undefined)
+  const recent = manuscriptTurns(engine?.recentTurns ?? [], progress)
+  const current = recent[0]
   const tailTurn = showTail
     ? progress
     : current?.status && !current.entryId && !current.userEntryId
       ? current
       : null
+  const earlierFailures = recent.filter(
+    (turn) =>
+      turn !== tailTurn &&
+      turn.status &&
+      !turn.entryId &&
+      !turn.userEntryId &&
+      turnFailed(turn)
+  )
   const hasContent =
+    earlierFailures.length > 0 ||
     tailTurn !== null ||
     timeline.length > 0 ||
     optimisticUserText !== null ||
@@ -775,17 +788,11 @@ export function StoryCanvas({
                     entry={item.entry}
                     storyId={story.id}
                     turnLine={turnLines.get(item.entry.id)}
-                    turn={
-                      progress?.status &&
-                      (progress.entryId ?? progress.userEntryId) ===
-                        item.entry.id
-                        ? progress
-                        : recent.find(
-                            (turn) =>
-                              (turn.entryId ?? turn.userEntryId) ===
-                              item.entry.id
-                          )
-                    }
+                    turn={recent.find(
+                      (turn) =>
+                        turn.status &&
+                        (turn.entryId ?? turn.userEntryId) === item.entry.id
+                    )}
                     busy={busy}
                     followingCount={entries.length - 1 - item.index}
                     onRetry={onRetry}
@@ -806,6 +813,17 @@ export function StoryCanvas({
                     onEditPrompt={() => onImageEditPrompt(item.image)}
                   />
                 )
+              )}
+
+              {earlierFailures.length > 0 && (
+                <details className="font-sans text-xs text-muted-foreground">
+                  <summary className="cursor-pointer py-1 hover:text-foreground">
+                    Earlier failed turns ({earlierFailures.length})
+                  </summary>
+                  {earlierFailures.map((turn) => (
+                    <TurnDetails key={turn.runId} turn={turn} />
+                  ))}
+                </details>
               )}
 
               {/* Optimistic echo: the passage the reader just wrote, shown

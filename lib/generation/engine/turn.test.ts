@@ -357,3 +357,21 @@ test("cancellation during narration skips the output stage", async () => {
   expect(round).toHaveBeenCalledTimes(1)
   expect(write).toHaveBeenCalledTimes(1)
 })
+
+test("rejected tool names come only from the offered tools", async () => {
+  const rejected = mock((_name: string, _reason: string) => {})
+  const { result } = run(
+    script([
+      call("unknown", "private_manuscript_fragment"),
+      call("invalid", "inspect_gate", "not json"),
+      call("made-up", "private_fragment", "not json"),
+    ]),
+    { rejected, tools: [tool("inspect_gate", ["input"], () => "")] }
+  )
+  await result
+  expect(rejected.mock.calls).toEqual([
+    ["unknown_tool", "refused"],
+    ["inspect_gate", "invalid"],
+    ["unknown_tool", "invalid"],
+  ])
+})

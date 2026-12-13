@@ -125,6 +125,7 @@ export function trackTurn(
   emit: (index: number, step: TurnStep) => void
 ) {
   let notices = 0
+  let skipped = 0
   const start = performance.now()
   const now = () => Math.round(performance.now() - start)
   const moduleFor = (id: unknown) => modules.find((m) => m.id === id)
@@ -181,6 +182,15 @@ export function trackTurn(
         label
       )(label + " · " + humanizeKey(issue.kind) + ".", true)
     },
+    skipped(plan: PlannedHook) {
+      if (++skipped <= 16) this.hook(plan)("skipped")
+      else if (skipped === 17)
+        begin(
+          "issue",
+          "module hooks",
+          "Skipped hooks"
+        )("Additional hooks could not run.", true)
+    },
     hook({ moduleId, hook, directs }: PlannedHook) {
       const title = moduleFor(moduleId)?.name ?? moduleId
       const label = humanizeKey(hook.id)
@@ -193,7 +203,10 @@ export function trackTurn(
       )
       return (outcome: "ok" | keyof typeof failures, result?: string) => {
         if (outcome !== "ok")
-          finish(`${title} · ${label} ${failures[outcome]}.`, true)
+          finish(
+            `${title} · ${label} ${failures[outcome]}.`,
+            outcome !== "stopped"
+          )
         else if (hook.event === "turn.beforeWrite" && directs && result?.trim())
           finish(`${title} sent “${label}” to the narrator.`)
         else
@@ -233,7 +246,7 @@ export function trackTurn(
       const finish = begin("tool", name, action)
       return (outcome: TracedCall["outcome"] | "stopped", result = "") => {
         if (outcome !== "ok")
-          return finish(`${label} ${failures[outcome]}.`, true)
+          return finish(`${label} ${failures[outcome]}.`, outcome !== "stopped")
         const fallback = action.startsWith("Reading ")
           ? action.replace("Reading ", "Read ") + "."
           : label + " completed."

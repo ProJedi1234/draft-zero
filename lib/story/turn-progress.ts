@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+export const TURNS_PER_STORY = 8
+
 export const turnStep = z.object({
   kind: z.enum(["context", "agent", "tool", "hook", "narration", "issue"]),
   name: z.string(),
@@ -21,6 +23,22 @@ export const turnProgress = z.object({
 
 export type TurnStep = z.infer<typeof turnStep>
 export type TurnProgress = z.infer<typeof turnProgress>
+
+export function turnFailed(turn: TurnProgress) {
+  return turn.status === "error" || turn.steps.some((step) => step.failed)
+}
+
+// The subscription can settle before the engine read catches up.
+export function manuscriptTurns(
+  recent: TurnProgress[],
+  progress: TurnProgress | null
+) {
+  if (!progress) return recent
+  return [
+    progress,
+    ...recent.filter((turn) => turn.runId !== progress.runId),
+  ].slice(0, TURNS_PER_STORY)
+}
 
 export function turnSummary(turn: TurnProgress, effects?: string) {
   const failure = turn.steps.findLast((step) => step.failed)

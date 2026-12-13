@@ -16,7 +16,7 @@ The line below a passage expands to show context reads, tools, hooks, narration,
 
 Engine runs include optional `progress` in the `run` snapshot. Each `turn-step` event replaces one step by index, so a nested hook can finish before the tool that triggered it. On reconnect, replace the local list with the snapshot. The normal `end` frame supplies the status and saved passage ID. Older clients ignore the additions.
 
-`GET /api/stories/:id/engine` returns settled `recentTurns` from the same eight-turn memory window as MCP. A failed turn can appear under the writer’s action even when no prose survives. A failed Continue or Retry has no new entry and appears at the end of the manuscript while it is the latest engine turn. Restarting the server clears these details. The server builds short results from known fields and outcomes. Raw tool inputs, output text, prompts, and script errors stay out of the progress data.
+`GET /api/stories/:id/engine` returns settled `recentTurns` from the same eight-turn memory window as MCP. A failed turn can appear under the writer’s action even when no prose survives. A failed Continue or Retry has no new entry and appears at the end of the manuscript while it is the latest engine turn. Older failures without an entry are grouped under **Earlier failed turns**. Restarting the server clears these details. The server builds short results from known fields and outcomes. Raw tool inputs, output text, prompts, and script errors stay out of the progress data.
 
 ## Runtime ownership
 

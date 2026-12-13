@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  manuscriptTurns,
   turnProgress,
   turnSummary,
   type TurnProgress,
@@ -10,6 +11,7 @@ import { moduleManifest } from "./modules/manifest"
 import { resolveModules } from "./modules/resolve"
 import { prepareModuleRuntime } from "./runtime"
 import { createStateOverlay } from "./state/overlay"
+import type { PlannedHook } from "./runtime/prepare"
 import { trackTurn } from "./progress"
 import { recentTurnProgress, recentTurnTraces, startTurnTrace } from "./trace"
 
@@ -130,4 +132,59 @@ test("web history keeps eight settled turns in the same story cache, separate fr
   expect(recentTurnProgress(storyId)[0]?.steps).toHaveLength(1)
   expect(JSON.stringify(recentTurnTraces(storyId))).not.toContain("Nora")
   expect(recentTurnProgress("another-story")).toEqual([])
+})
+
+const chime: PlannedHook = {
+  moduleId: "bell",
+  hook: {
+    id: "chime",
+    event: "turn.start",
+    required: false,
+    permissions: [],
+    target: { kind: "script", script: "ring" },
+  },
+  target: { kind: "script", script: "ring" },
+  permissions: [],
+  directs: false,
+}
+
+test("stopping a tool or hook does not flag a module failure", () => {
+  const { observer, turn } = observe()
+  observer.tool("bell__ring", {})("stopped")
+  observer.hook(chime)("stopped")
+  expect(
+    turn.steps.every((step) => step.result?.includes("stopped"))
+  ).toBeTrue()
+  expect(turnSummary({ ...turn, status: "aborted" })).toBe("Turn stopped.")
+})
+
+test("skipped hooks leave room for narration and later failures", () => {
+  const { observer, turn } = observe()
+  for (let i = 0; i < 150; i++) observer.skipped(chime)
+  observer.narration()("Narration started.")
+  observer.hook(chime)("timeout")
+  expect(turn.steps.at(-2)?.kind).toBe("narration")
+  expect(turn.steps.at(-1)?.result).toContain("timed out")
+})
+
+test("a new passage keeps previous failed attempts in the same eight-turn window", () => {
+  const failed: TurnProgress = {
+    runId: "blocked",
+    status: "error",
+    steps: [],
+    userEntryId: null,
+  }
+  const recent = Array.from({ length: 8 }, (_, i) => ({
+    ...failed,
+    runId: String(i),
+  }))
+  const saved: TurnProgress = {
+    ...failed,
+    runId: "saved",
+    status: "ok",
+    entryId: "passage",
+  }
+  const turns = manuscriptTurns(recent, saved)
+  expect(turns).toEqual([saved, ...recent.slice(0, 7)])
+  expect(manuscriptTurns(turns, saved)).toEqual(turns)
 })

@@ -5,13 +5,12 @@
 // out, which tools were called and how they ended, and hook diagnostics. It
 // never keeps prompts, prose, tool arguments, tool results, or their error text. A restart
 // clears it; the ledger and committed effects are the durable record.
-import type { TurnProgress } from "@/lib/story/turn-progress"
+import { TURNS_PER_STORY, type TurnProgress } from "@/lib/story/turn-progress"
 import type { trackTurn } from "./progress"
 import type { RuntimeDiagnostic, RuntimeIssue } from "./runtime/types"
 import { GUEST_TEXT_LEADS } from "./sandbox/quickjs"
 import type { EngineStage, EngineTool, ToolFailure } from "./turn"
 
-const TURNS_PER_STORY = 8
 const MAX_STORIES = 64
 const MAX_CALLS = 32
 const MAX_ENTRIES = 32
@@ -139,7 +138,10 @@ export function startTurnTrace(input: {
                 },
               })
               done(failure ?? "ok")
-              finish?.(failure ?? "ok", result)
+              finish?.(
+                context.signal.aborted ? "stopped" : (failure ?? "ok"),
+                result
+              )
               return result
             } catch (cause) {
               done("threw")

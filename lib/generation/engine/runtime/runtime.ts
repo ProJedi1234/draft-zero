@@ -50,7 +50,7 @@ export interface OpenModuleRuntimeInput {
   signal: AbortSignal
   limits?: Partial<ModuleRuntimeLimits>
   skillLimits?: Partial<SkillSessionLimits>
-  observer?: Pick<ReturnType<typeof trackTurn>, "hook" | "issue">
+  observer?: Pick<ReturnType<typeof trackTurn>, "hook" | "issue" | "skipped">
 }
 
 export type FinishStatus = "completed" | "stopped" | "failed"
@@ -149,7 +149,7 @@ export function openModuleRuntime(
     message: string,
     observed = false
   ): string {
-    if (!observed) input.observer?.hook(hook)("skipped")
+    if (!observed) input.observer?.skipped(hook)
     const text = `${hook.moduleId} hook ${hook.hook.id}: ${message}`
     requiredFailures.push(text)
     note({
@@ -335,7 +335,6 @@ export function openModuleRuntime(
     signal: AbortSignal
   ) {
     for (const hook of subscribers(event.from, event.topic)) {
-      const finish = input.observer?.hook(hook)
       const failed = (message: string) => {
         if (hook.hook.required)
           throw new RequiredOperationError(requiredFailed(hook, message, true))
@@ -347,10 +346,11 @@ export function openModuleRuntime(
         })
       }
       if (hookRuns >= limits.maxHookRuns) {
-        finish?.("skipped")
+        input.observer?.skipped(hook)
         failed(`Dropped ${event.topic}: the hook budget is spent.`)
         continue
       }
+      const finish = input.observer?.hook(hook)
       hookRuns++
       const child = tx.begin()
       const deadline = deadlineSignal(limits.hookTimeoutMs, signal)
@@ -480,7 +480,6 @@ export function openModuleRuntime(
     const outer = extra.signal ?? input.signal
     const directions: string[] = []
     for (const hook of hooksFor(event)) {
-      const finish = input.observer?.hook(hook)
       const failed = (message: string) => {
         if (!hook.hook.required) {
           note({
@@ -495,16 +494,17 @@ export function openModuleRuntime(
         if (blocking) throw new RequiredOperationError(text)
       }
       if (outer.aborted) {
-        finish?.("stopped")
+        input.observer?.hook(hook)("stopped")
         if (blocking) outer.throwIfAborted()
         failed("The turn stopped before the hook ran.")
         continue
       }
       if (hookRuns >= limits.maxHookRuns) {
-        finish?.("skipped")
+        input.observer?.skipped(hook)
         failed("The hook budget is spent.")
         continue
       }
+      const finish = input.observer?.hook(hook)
       hookRuns++
       const deadline = deadlineSignal(limits.hookTimeoutMs, outer)
       const tx = input.state.begin()

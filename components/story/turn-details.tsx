@@ -5,7 +5,12 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 
 import { TurnIcon } from "@/components/story/turn-icon"
 import type { TurnDisplay } from "@/hooks/use-turn-display"
-import { turnSummary, type TurnProgress } from "@/lib/story/turn-progress"
+import {
+  TURNS_PER_STORY,
+  turnFailed,
+  turnSummary,
+  type TurnProgress,
+} from "@/lib/story/turn-progress"
 import { cn } from "@/lib/utils"
 
 type View = { open: boolean; technical: boolean }
@@ -39,7 +44,8 @@ export function TurnViews({
           const next = new Map(previous)
           next.delete(id)
           next.set(id, view)
-          if (next.size > 8) next.delete(next.keys().next().value!)
+          if (next.size > TURNS_PER_STORY)
+            next.delete(next.keys().next().value!)
           return next
         }),
     }),
@@ -69,7 +75,7 @@ export function TurnDetails({
     open: display === "Expanded",
     technical: false,
   }
-  const failed = turn.status === "error" || turn.steps.some((s) => s.failed)
+  const failed = turnFailed(turn)
   if (display === "Failures only" && !failed)
     return effects ? (
       <p className="mt-2 font-sans text-xs text-muted-foreground">{effects}</p>
