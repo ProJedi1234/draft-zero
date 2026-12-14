@@ -470,7 +470,7 @@ function EngineControl({
           Modules
           <span className="flex items-center gap-1.5">
             <span className="font-mono text-[0.6875rem]">
-              {modules.length}
+              {modules.length === 0 ? "none" : modules.length}
               {issues > 0 ? (
                 <span className="text-warning">
                   {" "}

@@ -38,10 +38,20 @@ export const turnEffects = z.object({
   memories: z.array(z.string()).optional(),
 })
 
+/** Whether a tool or hook runs in a live turn, or why not. */
+const partStatus = z.enum(["runs", "skipped", "off"])
+
 export const engineModule = z.object({
   moduleId: z.string(),
   name: z.string(),
   version: z.string(),
+  description: z.string(),
+  permissions: z.array(z.string()),
+  /** skipped: a script this server will not run. off: the module or part does not bind. */
+  tools: z.array(z.object({ name: z.string(), status: partStatus })),
+  hooks: z.array(
+    z.object({ id: z.string(), event: z.string(), status: partStatus })
+  ),
   enabled: z.boolean(),
   /** Whether a live turn runs it. */
   bound: z.boolean(),
