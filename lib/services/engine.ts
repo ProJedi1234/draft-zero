@@ -1,8 +1,8 @@
 // lib/services/engine.ts — The Story tab's view of a story's engine, and the
-// module switch beside it. Installing and editing modules stays with the MCP
-// authoring tools.
+// module switch beside it. Installing and editing live in lib/services/modules.ts.
 import "server-only"
 
+import { isDeepStrictEqual } from "node:util"
 import { and, eq } from "drizzle-orm"
 
 import { getDb } from "@/lib/db/client"
@@ -88,10 +88,40 @@ export const getStoryEngine: Service<
         const own = issues.filter((i) => i.moduleId === record.moduleId)
         // One count, because every script part repeats the same server-wide cause.
         const skipped = own.filter((i) => i.kind === "script_unavailable")
+        const plan = prepared.plan.modules.find(
+          (m) => m.manifest.id === record.moduleId
+        )
+        const status = (
+          runs: boolean,
+          part: { tool: string } | { hook: string }
+        ) =>
+          runs
+            ? ("runs" as const)
+            : skipped.some((i) => isDeepStrictEqual(i.part, part))
+              ? ("skipped" as const)
+              : ("off" as const)
+        const { manifest } = record
         return {
           moduleId: record.moduleId,
-          name: record.manifest.name,
+          name: manifest.name,
           version: record.version,
+          description: manifest.description,
+          permissions: [...manifest.permissions],
+          tools: manifest.tools.map((tool) => ({
+            name: tool.name,
+            status: status(
+              Boolean(plan?.tools.some((t) => t.tool.name === tool.name)),
+              { tool: tool.name }
+            ),
+          })),
+          hooks: manifest.hooks.map((hook) => ({
+            id: hook.id,
+            event: hook.event,
+            status: status(
+              Boolean(plan?.hooks.some((h) => h.hook.id === hook.id)),
+              { hook: hook.id }
+            ),
+          })),
           enabled: record.enabled,
           bound: bound.includes(record.moduleId),
           skipped: skipped.length,
