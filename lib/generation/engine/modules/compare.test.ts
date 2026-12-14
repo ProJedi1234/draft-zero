@@ -94,3 +94,13 @@ test("checks a changed state schema against stored values", () => {
     },
   ])
 })
+
+test("reports reordered hooks, which change run order", () => {
+  const [tally] = fullManifestFixture().hooks!
+  const again = { ...tally, id: "tally_again" }
+  const before = parse({ ...fullManifestFixture(), hooks: [tally, again] })
+  const after = parse({ ...fullManifestFixture(), hooks: [again, tally] })
+  expect(compareManifests(before, after)).toEqual([
+    { op: "change", part: "hook", name: "Order" },
+  ])
+})

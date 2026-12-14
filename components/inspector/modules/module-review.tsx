@@ -21,8 +21,10 @@ import type {
 import { formatValue } from "@/lib/story/turn-effects"
 import { cn } from "@/lib/utils"
 
+/** `replaces` names the module the user chose to edit or replace. */
 export type ReviewedChange =
-  { manifest: unknown; source: string } | { uninstall: string }
+  | { manifest: unknown; source: string; replaces?: string }
+  | { uninstall: string }
 
 /** Loads the server's review of a change, and re-runs it with tried calls. */
 export function useModuleReview(storyId: string, change: ReviewedChange) {
@@ -71,9 +73,24 @@ export function reviewSubtitle(review: Review | null, change: ReviewedChange) {
 }
 
 /** Whether the review lets the change through. */
-export function reviewAllows(review: Review | null): boolean {
+export function reviewAllows(
+  review: Review | null,
+  change: ReviewedChange
+): boolean {
   if (!review || review.problems.length > 0 || review.refused) return false
-  return review.action !== "update" || review.changes.length > 0
+  if (wrongTarget(review, change)) return false
+  return (
+    review.action !== "update" ||
+    review.changes.length > 0 ||
+    review.version !== review.fromVersion
+  )
+}
+
+function wrongTarget(review: Review, change: ReviewedChange): string | null {
+  if (!("replaces" in change) || !change.replaces) return null
+  return review.moduleId === change.replaces
+    ? null
+    : `This manifest is for ${review.moduleId ?? "another module"}, not ${change.replaces}.`
 }
 
 /** The body of the review: what changes, what blocks it, and a test turn. */
@@ -103,7 +120,9 @@ export function ModuleReviewBody({
     )
   if (!review) return <p className="text-sm text-muted-foreground">Checking…</p>
 
+  const target = wrongTarget(review, change)
   const blocked = [
+    ...(target ? [{ text: target, path: null }] : []),
     ...(review.refused ? [{ text: review.refused, path: null }] : []),
     ...review.problems.map(splitProblem),
   ]

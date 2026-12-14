@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils"
 
 export interface ModuleListActions {
   edit: (moduleId: string, text: string) => void
-  review: (manifest: unknown, source: string) => void
+  review: (manifest: unknown, source: string, replaces?: string) => void
   uninstall: (moduleId: string) => void
 }
 
@@ -90,7 +90,7 @@ function ModuleRow({
     event.target.value = ""
     if (!file) return
     const parsed = parseManifestText(await file.text())
-    if (parsed.ok) actions.review(parsed.data, file.name)
+    if (parsed.ok) actions.review(parsed.data, file.name, module.moduleId)
     else toast.error(parsed.error)
   }
 

@@ -108,6 +108,8 @@ export function compareManifests(
     undefined,
     (h) => isScript(h.target)
   )
+  if (previous && hooksReordered(previous, next))
+    changes.push({ op: "change", part: "hook", name: "Order" })
 
   keyed(
     changes,
@@ -149,6 +151,13 @@ export function compareManifests(
   )
 
   return changes
+}
+
+/** Hooks run in manifest order, so moving a kept hook changes behaviour. */
+function hooksReordered(previous: ModuleManifest, next: ModuleManifest) {
+  const kept = (a: ModuleManifest, b: ModuleManifest) =>
+    a.hooks.map((h) => h.id).filter((id) => b.hooks.some((h) => h.id === id))
+  return kept(previous, next).join("\n") !== kept(next, previous).join("\n")
 }
 
 function emptyManifest(like: ModuleManifest): ModuleManifest {

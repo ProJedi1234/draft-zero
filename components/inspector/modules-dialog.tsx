@@ -180,10 +180,10 @@ function ListView({ go }: { go: (view: View) => void }) {
               actions={{
                 edit: (moduleId, text) =>
                   go({ kind: "edit", moduleId, text, back: list }),
-                review: (manifest, source) =>
+                review: (manifest, source, replaces) =>
                   go({
                     kind: "review",
-                    change: { manifest, source },
+                    change: { manifest, source, replaces },
                     back: list,
                   }),
                 uninstall: (moduleId) =>
@@ -265,7 +265,7 @@ function ReviewView({
   const { change } = view
   const { review, error, retry } = useModuleReview(storyId, change)
   const [pending, startTransition] = React.useTransition()
-  const allowed = reviewAllows(review)
+  const allowed = reviewAllows(review, change)
   const installed = engine?.modules.find((m) => m.moduleId === review?.moduleId)
   const subtitle = reviewSubtitle(review, change)
 
@@ -391,7 +391,11 @@ function EditView({
     }
     go({
       kind: "review",
-      change: { manifest: parsed.data, source: "edited" },
+      change: {
+        manifest: parsed.data,
+        source: "edited",
+        replaces: view.moduleId ?? undefined,
+      },
       back: { ...view, text },
     })
   }

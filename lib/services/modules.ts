@@ -252,9 +252,10 @@ export const reviewModuleChange: Service<
     blocked: dry.blocked && clipText(dry.blocked),
     bound: dry.bound.map((id) => names.get(id) ?? id),
     skipped: dry.issues.filter((i) => i.kind === "script_unavailable").length,
-    issues: dry.issues
-      .filter((i) => i.kind !== "script_unavailable")
-      .map((i) => clipText(i.message)),
+    issues: [
+      ...dry.issues.filter((i) => i.kind !== "script_unavailable"),
+      ...dry.diagnostics,
+    ].map((i) => clipText(i.message)),
     tools: dry.tools,
     steps: dry.steps.map((step) => ({
       step: step.step,
@@ -373,7 +374,9 @@ function listenersOf(moduleId: string, records: readonly ModuleRecord[]) {
           .filter(
             (hook) =>
               hook.event === "module.event" &&
-              (hook.from === moduleId || hook.topic?.startsWith(`${moduleId}.`))
+              (hook.from === moduleId ||
+                (hook.from === undefined &&
+                  hook.topic?.startsWith(`${moduleId}.`)))
           )
           .map((hook) => hook.topic!)
       ),
