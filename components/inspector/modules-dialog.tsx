@@ -338,7 +338,9 @@ function ReviewView({
             onClick={() =>
               go({
                 kind: "edit",
-                moduleId: review.action === "update" ? review.moduleId : null,
+                moduleId:
+                  ("replaces" in change ? change.replaces : undefined) ??
+                  (review.action === "update" ? review.moduleId : null),
                 text: manifestText,
                 back: view,
               })

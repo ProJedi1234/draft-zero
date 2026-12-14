@@ -51,6 +51,13 @@ export function compareManifests(
         name: "Name",
         note: `${previous.name} → ${next.name}`,
       })
+    if (previous.version !== next.version)
+      changes.push({
+        op: "change",
+        part: "details",
+        name: "Version",
+        note: `${previous.version} → ${next.version}`,
+      })
     if (previous.description !== next.description)
       changes.push({ op: "change", part: "details", name: "Description" })
   }

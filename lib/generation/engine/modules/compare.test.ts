@@ -104,3 +104,15 @@ test("reports reordered hooks, which change run order", () => {
     { op: "change", part: "hook", name: "Order" },
   ])
 })
+
+test("reports a version-only bump", () => {
+  const bumped = parse({ ...fullManifestFixture(), version: "9.9.9" })
+  expect(compareManifests(full, bumped)).toEqual([
+    {
+      op: "change",
+      part: "details",
+      name: "Version",
+      note: `${full.version} → 9.9.9`,
+    },
+  ])
+})

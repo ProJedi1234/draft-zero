@@ -79,11 +79,7 @@ export function reviewAllows(
 ): boolean {
   if (!review || review.problems.length > 0 || review.refused) return false
   if (wrongTarget(review, change)) return false
-  return (
-    review.action !== "update" ||
-    review.changes.length > 0 ||
-    review.version !== review.fromVersion
-  )
+  return review.action !== "update" || review.changes.length > 0
 }
 
 function wrongTarget(review: Review, change: ReviewedChange): string | null {

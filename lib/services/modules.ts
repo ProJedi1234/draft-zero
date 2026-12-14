@@ -335,9 +335,9 @@ function toCell(cell: InspectedCell): ModuleReview["values"][number] {
   }
 }
 
+/** Dry-run changes arrive already bounded by diffCells. */
 function shown(cell: InspectedCell): unknown {
-  const bounded = boundCell(cell)
-  return bounded.preview ?? bounded.value
+  return cell.preview ?? cell.value
 }
 
 function countsOf(manifest: ModuleManifest): ModuleReview["counts"] {
