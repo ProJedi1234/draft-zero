@@ -92,8 +92,30 @@ export interface StoryEntry {
    * writer stopped mid-stream and kept; null is a take with no ledger row.
    */
   callStatus: SettledCallStatus | null
+  /**
+   * The Story engine agent rounds behind this take. Absent or null on direct
+   * narration, and on engine takes from before the ledger linked rounds to runs.
+   */
+  agentCost?: EntryAgentCost | null
+  /** The narrator call's provider cache reads. Null when it reported none. */
+  cachedPromptTokens?: number | null
+  /** The narrator call's provider cache writes. Null when it reported none. */
+  cacheWriteTokens?: number | null
   /** ISO-8601 timestamp. */
   createdAt: string
+}
+
+/** What an engine take's agent rounds cost, beside its narrator call. */
+export interface EntryAgentCost {
+  /** Agent rounds only. NULL when none was priced. */
+  agentUsd: string | null
+  /** Narrator plus agent rounds, summed in SQL. NULL when nothing was priced. */
+  totalUsd: string | null
+  calls: number
+  unpricedCalls: number
+  /** Cache tokens over the narrator and its rounds. NULL when no row reported any. */
+  cachedPromptTokens: number | null
+  cacheWriteTokens: number | null
 }
 
 /**
@@ -150,6 +172,9 @@ export type GenerationRequestKind =
   /** The picture itself. Billed per image or per megapixel, never per token. */
   | "illustrate"
 
+/** Who a ledger row worked for. NULL on every row that is not an agent round. */
+export type GenerationCallRole = "agent"
+
 /**
  * A ledger row's lifecycle. The row is written as "streaming" before anything
  * is known about the outcome, which is what guarantees a stopped or crashed
@@ -185,9 +210,18 @@ export interface StoryCostProfile {
   abortedCalls: number
   promptTokens: number
   completionTokens: number
+  /** Prompt tokens read from a provider cache. NULL when no call reported cache use. */
+  cachedPromptTokens: number | null
+  /** Prompt tokens written to a provider cache. NULL when no call reported writes. */
+  cacheWriteTokens: number | null
+  /** Prompt tokens of the calls that reported cache reads: the hit rate's denominator. */
+  cacheReportedPromptTokens: number
   /** Spend by model, descending. */
   perModel: ModelShareRow[]
-  /** Kept-take cost per surviving passage. The native ledger's sparkline still reads it. */
+  /**
+   * Kept-take cost per surviving passage, its agent rounds included. The native
+   * ledger's sparkline still reads it.
+   */
   perEntry: EntrySpendRow[]
   /** What the money bought, in SPEND_PURPOSES order. Purposes with no calls are absent. */
   perPurpose: PurposeSpendRow[]
@@ -211,6 +245,8 @@ export interface EntrySpendRow {
 export type SpendPart =
   | "take"
   | "reroll"
+  /** Story engine agent rounds, whatever the turn's kind. */
+  | "agent"
   | "image"
   | "image-prompt"
   | "world"
@@ -245,6 +281,8 @@ export interface TurnSpendRow {
   /** The generate or continue call(s) that opened the slot. NULL when none was priced. */
   takeUsd: string | null
   rerollUsd: string | null
+  /** Story engine agent rounds in this slot, every take's. */
+  agentUsd: string | null
   rerolls: number
   worldUsd: string | null
   cardsUsd: string | null
@@ -304,6 +342,11 @@ export interface ModelSpendRow {
   calls: number
   promptTokens: number
   completionTokens: number
+  /** NULL when no call of this model reported cache reads, which is not 0%. */
+  cachedPromptTokens: number | null
+  cacheWriteTokens: number | null
+  /** Prompt tokens of the calls that reported cache reads. */
+  cacheReportedPromptTokens: number
 }
 
 /**

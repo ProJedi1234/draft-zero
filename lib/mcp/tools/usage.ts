@@ -55,6 +55,12 @@ const group = z.object({
     .number()
     .int()
     .describe("Subset of promptTokens served from a provider cache."),
+  cacheWriteTokens: z
+    .number()
+    .int()
+    .describe(
+      "Prompt tokens written to a provider cache. costUsd already includes cache pricing."
+    ),
 })
 
 const outputSchema = z.object({
@@ -77,7 +83,7 @@ export const registerUsage: RegisterTool = (server) => {
     {
       title: "Usage and spend",
       description:
-        "Aggregated generation spend from the call ledger — cost, calls and token splits (including cached and reasoning tokens) grouped by model, request kind, day or story, over an optional date window. Summaries only; never individual calls.",
+        "Aggregated generation spend from the call ledger — cost, calls and token splits (including cache reads, cache writes and reasoning tokens) grouped by model, request kind, day or story, over an optional date window. Summaries only; never individual calls.",
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -113,6 +119,7 @@ export const registerUsage: RegisterTool = (server) => {
           completionTokens: row.completionTokens,
           reasoningTokens: row.reasoningTokens,
           cachedPromptTokens: row.cachedPromptTokens,
+          cacheWriteTokens: row.cacheWriteTokens,
         }))
         const totals: UsageTotals = {
           calls: aggregate.totals.calls,
@@ -122,6 +129,7 @@ export const registerUsage: RegisterTool = (server) => {
           completionTokens: aggregate.totals.completionTokens,
           reasoningTokens: aggregate.totals.reasoningTokens,
           cachedPromptTokens: aggregate.totals.cachedPromptTokens,
+          cacheWriteTokens: aggregate.totals.cacheWriteTokens,
         }
 
         return structured(

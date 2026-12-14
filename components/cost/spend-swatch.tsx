@@ -20,17 +20,29 @@ const INK: Record<SpendPurpose, string> = {
 /** Lines drawn striped in their purpose's colour rather than a hue of their own. */
 const STRIPED: ReadonlySet<SpendPart> = new Set(["reroll", "recap"])
 
+/** Lines drawn as a lighter tint of their purpose's colour. */
+const TINTED: Partial<Record<SpendPart, { fill: string; ink: string }>> = {
+  agent: { fill: "bg-spend-story/45", ink: "text-spend-story/45" },
+}
+
 export function purposeFill(purpose: SpendPurpose): string {
   return FILL[purpose]
 }
 
 export function partFill(part: SpendPart): string {
   const purpose = SPEND_PURPOSE_BY_PART[part]
+  const tint = TINTED[part]
+  if (tint) return tint.fill
   return STRIPED.has(part) ? cn(INK[purpose], "bg-hatch") : FILL[purpose]
 }
 
 export function purposeInk(purpose: SpendPurpose): string {
   return INK[purpose]
+}
+
+/** A line's solid colour as `currentColor`, for SVG marks. */
+export function partInk(part: SpendPart): string {
+  return TINTED[part]?.ink ?? INK[SPEND_PURPOSE_BY_PART[part]]
 }
 
 /** The key beside a ledger line. `off` is a feature switched off, drawn as an empty outline. */

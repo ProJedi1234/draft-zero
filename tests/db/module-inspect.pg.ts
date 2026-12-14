@@ -198,16 +198,16 @@ test("passage rounds come from the run's ledger ids, or from a window without th
     status: "ok" as const,
     createdAt: at(s),
   })
-  await db
-    .insert(generationCalls)
-    .values([
-      call("before", 5),
-      call("failed-attempt", 15),
-      call("input", 20),
-      call("narrator", 21, "p1"),
-      call("output", 25),
-      call("after", 40),
-    ])
+  await db.insert(generationCalls).values([
+    call("before", 5),
+    call("failed-attempt", 15),
+    // Stamped for a run that never published: never this passage's round.
+    { ...call("other-run", 17), role: "agent" as const, runId: "run-x" },
+    call("input", 20),
+    call("narrator", 21, "p1"),
+    call("output", 25),
+    call("after", 40),
+  ])
 
   const window = await inspect.readPassageTurn(storyId, 1)
   if (!window.ok) throw Error(window.error)
@@ -231,6 +231,54 @@ test("passage rounds come from the run's ledger ids, or from a window without th
   if (!exact.ok) throw Error(exact.error)
   expect(exact.data.attribution).toBe("exact")
   expect(exact.data.rounds.map((r) => [r.id, r.role])).toEqual([
+    ["input", "agent"],
+    ["narrator", "narrator"],
+    ["output", "agent"],
+  ])
+})
+
+test("after its trace is gone, a passage's rounds are the agent rows stamped with its run", async () => {
+  const storyId = await story()
+  const { generationCalls, storyEntries } = await import("@/lib/db/schema")
+  const db = await (await import("./harness")).getDb()
+  const at = (s: number) =>
+    new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString()
+  await db.insert(storyEntries).values({
+    id: "run-1",
+    storyId,
+    position: 0,
+    source: "generated",
+    text: "Engine passage.",
+    variantGroupId: "run-1",
+    createdAt: at(30),
+  })
+  const call = (
+    id: string,
+    s: number,
+    extra: { storyEntryId?: string; runId?: string } = {}
+  ) => ({
+    id,
+    storyId,
+    requestKind: "continue" as const,
+    modelId: "m",
+    status: "ok" as const,
+    createdAt: at(s),
+    ...(extra.runId ? { role: "agent" as const, runId: extra.runId } : {}),
+    storyEntryId: extra.storyEntryId ?? null,
+  })
+  await db
+    .insert(generationCalls)
+    .values([
+      call("lost-attempt", 10, { runId: "run-0" }),
+      call("input", 20, { runId: "run-1" }),
+      call("narrator", 21, { storyEntryId: "run-1" }),
+      call("output", 25, { runId: "run-1" }),
+    ])
+
+  const turn = await inspect.readPassageTurn(storyId, 0)
+  if (!turn.ok) throw Error(turn.error)
+  expect(turn.data.attribution).toBe("exact")
+  expect(turn.data.rounds.map((r) => [r.id, r.role])).toEqual([
     ["input", "agent"],
     ["narrator", "narrator"],
     ["output", "agent"],

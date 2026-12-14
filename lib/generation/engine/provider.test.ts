@@ -263,6 +263,8 @@ test("OpenRouter assembles parallel call deltas and bills each round", async () 
     storyTitle: options.storyTitle,
     requestKind: options.requestKind,
     subjectGroupId: options.subjectGroupId,
+    role: "agent",
+    runId: options.runId,
     providerName: endpoint.tag,
     modelId: settings.modelId,
     thinking: settings.thinking,

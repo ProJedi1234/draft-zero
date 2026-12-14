@@ -18,11 +18,13 @@
 // priced this call"; the counts of those rows come back beside every total so
 // the UI can say "$0.42+" instead of presenting an undercount as exact.
 
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm"
 
 import {
   kindsForPart,
+  rolesForPart,
   SPEND_PART_BY_KIND,
+  SPEND_PART_BY_ROLE,
   SPEND_PARTS,
   SPEND_PURPOSE_BY_PART,
   SPEND_PURPOSES,
@@ -68,6 +70,33 @@ const callCount = sql<number>`count(*)::int`
 const unpricedCount = sql<number>`count(*) filter (where ${generationCalls.costUsd} is null)::int`
 
 /**
+ * A token total. float8, not int: sum() of an int column is a bigint, and an
+ * ::int cast of it overflows past 2.1B tokens. float8 is exact far beyond that.
+ */
+function tokenSum(
+  column:
+    | typeof generationCalls.promptTokens
+    | typeof generationCalls.completionTokens
+) {
+  return sql<number>`coalesce(sum(${column}), 0)::float8`
+}
+
+/**
+ * Cache figures. NULL when no row reported the column, because a provider that
+ * never says is not one with a 0% hit rate. The prompt total covers only rows
+ * that reported reads, so the rate is not diluted by providers that stay silent.
+ */
+const cacheColumns = {
+  cachedPromptTokens: sql<
+    number | null
+  >`sum(${generationCalls.cachedPromptTokens})::float8`,
+  cacheWriteTokens: sql<
+    number | null
+  >`sum(${generationCalls.cacheWriteTokens})::float8`,
+  cacheReportedPromptTokens: sql<number>`coalesce(sum(${generationCalls.promptTokens}) filter (where ${generationCalls.cachedPromptTokens} is not null), 0)::float8`,
+}
+
+/**
  * A calendar day key from an ISO-8601 `text` timestamp, bucketed in `timeZone`.
  *
  * Bucketing needs a real conversion, so unlike everything else in this module
@@ -79,19 +108,37 @@ function dayKey(timeZone: string) {
   return sql<string>`to_char(${generationCalls.createdAt}::timestamptz at time zone ${timeZone}::text, 'YYYY-MM-DD')`
 }
 
-/** `case request_kind when 'generate' then 'take' … end`, from the shared map. */
-function kindCase(to: (kind: keyof typeof SPEND_PART_BY_KIND) => string) {
+/**
+ * `case when role = 'agent' then 'agent' else case request_kind … end end`,
+ * from the shared maps, with each part mapped through `to`.
+ */
+function partCase(to: (part: SpendPart) => string) {
   // Inlined rather than bound: the values are code constants, never input.
-  const arms = Object.keys(SPEND_PART_BY_KIND).map(
-    (kind) =>
-      `when '${kind}' then '${to(kind as keyof typeof SPEND_PART_BY_KIND)}'`
+  const roles = Object.entries(SPEND_PART_BY_ROLE).map(
+    ([role, part]) => `when '${role}' then '${to(part)}'`
   )
-  return sql.raw(`case "generation_calls"."request_kind" ${arms.join(" ")} end`)
+  const kinds = Object.entries(SPEND_PART_BY_KIND).map(
+    ([kind, part]) => `when '${kind}' then '${to(part)}'`
+  )
+  return sql.raw(
+    `case "generation_calls"."role" ${roles.join(" ")} else case "generation_calls"."request_kind" ${kinds.join(" ")} end end`
+  )
+}
+
+function quoted(values: readonly string[]): string {
+  return values.map((value) => `'${value}'`).join(", ")
 }
 
 /** The calls that land on one ledger line, as a FILTER predicate. */
 function partFilter(part: SpendPart) {
-  return inArray(generationCalls.requestKind, kindsForPart(part))
+  const roles = rolesForPart(part)
+  const kinds = kindsForPart(part)
+  const arms = [
+    roles.length > 0 && `"generation_calls"."role" in (${quoted(roles)})`,
+    kinds.length > 0 &&
+      `("generation_calls"."role" is null and "generation_calls"."request_kind" in (${quoted(kinds)}))`,
+  ].filter(Boolean)
+  return sql.raw(`(${arms.length > 0 ? arms.join(" or ") : "false"})`)
 }
 
 /**
@@ -104,12 +151,10 @@ async function readPerPurpose(
 ): Promise<PurposeSpendRow[]> {
   const rows = await db
     .select({
-      purpose: sql<SpendPurpose | null>`${kindCase(
-        (kind) => SPEND_PURPOSE_BY_PART[SPEND_PART_BY_KIND[kind]]
+      purpose: sql<SpendPurpose | null>`${partCase(
+        (part) => SPEND_PURPOSE_BY_PART[part]
       )}`.as("purpose"),
-      part: sql<SpendPart | null>`${kindCase(
-        (kind) => SPEND_PART_BY_KIND[kind]
-      )}`.as("part"),
+      part: sql<SpendPart | null>`${partCase((part) => part)}`.as("part"),
       modelId: sql<string | null>`${generationCalls.modelId}`.as("model"),
       costUsd: totalUsd,
       calls: callCount,
@@ -149,7 +194,8 @@ async function readPerPurpose(
 
 /**
  * Every surviving passage and what its slot cost: the take that opened it, the
- * re-rolls tried in it, and the world passes it caused.
+ * re-rolls tried in it, the agent rounds behind them, and the world passes it
+ * caused.
  */
 async function readPerTurn(
   db: Awaited<ReturnType<typeof getDb>>,
@@ -167,7 +213,8 @@ async function readPerTurn(
       position: storyEntries.position,
       takeUsd: sumOf("take"),
       rerollUsd: sumOf("reroll"),
-      rerolls: sql<number>`(count(${generationCalls.id}) filter (where ${partFilter("reroll")} and ${generationCalls.subjectGroupId} is null))::int`,
+      agentUsd: sumOf("agent"),
+      rerolls: sql<number>`(count(${generationCalls.id}) filter (where ${partFilter("reroll")}))::int`,
       worldUsd: sumOf("world"),
       cardsUsd: sumOf("cards"),
       // count(id), not count(*): a passage with no calls still yields one
@@ -181,7 +228,8 @@ async function readPerTurn(
         eq(generationCalls.storyId, storyId),
         settled,
         // One key, so the join can hash. The columns never overlap: only
-        // background calls carry a subject, and they never become passages.
+        // background calls and agent rounds carry a subject, and neither
+        // becomes a passage.
         eq(
           sql`coalesce(${generationCalls.subjectGroupId}, ${generationCalls.origVariantGroupId})`,
           slot
@@ -221,8 +269,9 @@ export async function getStoryCostProfile(
         calls: callCount,
         unpricedCalls: unpricedCount,
         abortedCalls: sql<number>`count(*) filter (where ${generationCalls.status} = 'aborted')::int`,
-        promptTokens: sql<number>`coalesce(sum(${generationCalls.promptTokens}), 0)::int`,
-        completionTokens: sql<number>`coalesce(sum(${generationCalls.completionTokens}), 0)::int`,
+        promptTokens: tokenSum(generationCalls.promptTokens),
+        completionTokens: tokenSum(generationCalls.completionTokens),
+        ...cacheColumns,
       })
       .from(generationCalls)
       .where(scope)
@@ -241,12 +290,21 @@ export async function getStoryCostProfile(
       .select({
         entryId: storyEntries.id,
         position: storyEntries.position,
-        costUsd: generationCalls.costUsd,
+        costUsd: sql<string | null>`sum(${generationCalls.costUsd})::text`,
       })
       .from(storyEntries)
       .leftJoin(
         generationCalls,
-        and(eq(generationCalls.storyEntryId, storyEntries.id), settled)
+        and(
+          eq(generationCalls.storyId, storyId),
+          settled,
+          // The narrator row by its entry, agent rounds by their run: an
+          // engine passage's entry id is its run id.
+          eq(
+            sql`coalesce(${generationCalls.runId}, ${generationCalls.storyEntryId})`,
+            storyEntries.id
+          )
+        )
       )
       .where(
         and(
@@ -256,6 +314,7 @@ export async function getStoryCostProfile(
           eq(storyEntries.source, "generated")
         )
       )
+      .groupBy(storyEntries.id)
       .orderBy(asc(storyEntries.position)),
     readPerPurpose(db, scope),
     readPerTurn(db, storyId),
@@ -268,6 +327,9 @@ export async function getStoryCostProfile(
     abortedCalls: totals?.abortedCalls ?? 0,
     promptTokens: totals?.promptTokens ?? 0,
     completionTokens: totals?.completionTokens ?? 0,
+    cachedPromptTokens: totals?.cachedPromptTokens ?? null,
+    cacheWriteTokens: totals?.cacheWriteTokens ?? null,
+    cacheReportedPromptTokens: totals?.cacheReportedPromptTokens ?? 0,
     perModel: perModel satisfies ModelShareRow[],
     perEntry: perEntry satisfies EntrySpendRow[],
     perPurpose,
@@ -413,8 +475,9 @@ export async function getSpendByModel(): Promise<ModelSpendRow[]> {
       modelId: generationCalls.modelId,
       costUsd: totalUsd,
       calls: callCount,
-      promptTokens: sql<number>`coalesce(sum(${generationCalls.promptTokens}), 0)::int`,
-      completionTokens: sql<number>`coalesce(sum(${generationCalls.completionTokens}), 0)::int`,
+      promptTokens: tokenSum(generationCalls.promptTokens),
+      completionTokens: tokenSum(generationCalls.completionTokens),
+      ...cacheColumns,
     })
     .from(generationCalls)
     .where(and(settled, ne(generationCalls.requestKind, "illustrate")))

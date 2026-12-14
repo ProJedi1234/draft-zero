@@ -27,6 +27,7 @@ import type {
   AtmosphereEngine,
   ComposerMode,
   CostSource,
+  GenerationCallRole,
   GenerationCallStatus,
   GenerationRequestKind,
   ImageAspectRatio,
@@ -461,6 +462,16 @@ export const generationCalls = pgTable(
     storyTitle: text("story_title"),
     /** What the writer asked for. */
     requestKind: text("request_kind").notNull().$type<GenerationRequestKind>(),
+    /**
+     * "agent" for a Story engine agent round, NULL for everything else. Agent
+     * rounds share the turn's request kind, so the kind alone cannot split them.
+     */
+    role: text("role").$type<GenerationCallRole>(),
+    /**
+     * The engine run an agent round served. An engine run's passage takes the
+     * run id as its entry id, so this links a round to the take it paid for.
+     */
+    runId: text("run_id"),
     // Provenance, frozen, same philosophy as story_entries.gen*.
     modelId: text("model_id").notNull(),
     /**

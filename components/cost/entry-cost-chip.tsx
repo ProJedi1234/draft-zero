@@ -3,7 +3,7 @@
 import * as React from "react"
 import { CircleDollarSign } from "lucide-react"
 
-import { formatUsd, shortModelId } from "@/lib/format"
+import { formatUsd, formatUsdFloor, shortModelId } from "@/lib/format"
 import { THINKING_LEVEL_LABELS, type StoryEntry } from "@/lib/types"
 import { COST_TOOLTIP_DELAY_MS } from "@/components/cost/tooltip-delay"
 import { Button } from "@/components/ui/button"
@@ -24,6 +24,24 @@ function grouped(count: number): string {
 }
 
 /**
+ * The passage's whole price: its narrator call, plus the agent rounds behind it
+ * on an engine turn. Null when nothing was priced.
+ */
+function passageUsd(entry: StoryEntry): string | null {
+  return entry.agentCost ? entry.agentCost.totalUsd : entry.costUsd
+}
+
+/** Agent rounds unpriced, or a narrator call unpriced beside priced rounds. */
+function unpricedCalls(entry: StoryEntry): number {
+  if (!entry.agentCost) return 0
+  return entry.agentCost.unpricedCalls + (entry.costUsd === null ? 1 : 0)
+}
+
+function figureOf(entry: StoryEntry): string {
+  return formatUsdFloor(passageUsd(entry), unpricedCalls(entry))
+}
+
+/**
  * The provenance lines, shared by the hover tooltip and the tapped popover so
  * the two can never drift into telling different stories about one passage.
  */
@@ -34,6 +52,18 @@ function CostDetail({ entry }: { entry: StoryEntry }) {
   // but only when it is true: a *settled* call with no price was simply never
   // priced, and blaming a stop that never happened is a worse answer than none.
   const stopped = entry.callStatus === "aborted" || entry.callStatus === "error"
+
+  const total = passageUsd(entry)
+  const agent = entry.agentCost ?? null
+  // Cache figures cover the same calls as the total above them.
+  const cached = agent ? agent.cachedPromptTokens : entry.cachedPromptTokens
+  const written = agent ? agent.cacheWriteTokens : entry.cacheWriteTokens
+  const cacheLine = [
+    cached != null ? `${grouped(cached)} cached` : null,
+    written ? `${grouped(written)} written` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
 
   const promptTokens = provenance?.promptTokens ?? null
   const completionTokens = provenance?.completionTokens ?? null
@@ -60,16 +90,24 @@ function CostDetail({ entry }: { entry: StoryEntry }) {
           passage. So: the message only replaces the figure when there is no
           figure; otherwise it rides beside it. */}
       <span>
-        {entry.costUsd !== null
-          ? formatUsd(entry.costUsd)
+        {total !== null
+          ? figureOf(entry)
           : stopped
             ? "cost not recorded — stopped mid-generation"
             : "cost not recorded"}
       </span>
-      {entry.costUsd !== null && stopped && (
+      {total !== null && stopped && (
         <span className="opacity-70">stopped mid-generation</span>
       )}
+      {agent && (
+        <span className="opacity-70">
+          narrator {formatUsd(entry.costUsd)} · agent{" "}
+          {formatUsdFloor(agent.agentUsd, agent.unpricedCalls)} ({agent.calls}{" "}
+          {agent.calls === 1 ? "round" : "rounds"})
+        </span>
+      )}
       {tokenLine && <span className="opacity-70">{tokenLine}</span>}
+      {cacheLine && <span className="opacity-70">{cacheLine}</span>}
       {provenance && (
         <span className="opacity-70">
           {shortModelId(provenance.modelId)}
@@ -111,9 +149,9 @@ export function EntryCostChip({ entry }: { entry: StoryEntry }) {
 
   if (entry.source !== "generated") return null
 
-  const figure = formatUsd(entry.costUsd)
+  const figure = figureOf(entry)
   const label =
-    entry.costUsd === null
+    passageUsd(entry) === null
       ? "Cost not recorded for this passage. Show details."
       : `This passage cost ${figure}. Show details.`
 

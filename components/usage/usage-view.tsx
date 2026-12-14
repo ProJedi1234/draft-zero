@@ -17,6 +17,7 @@ import {
   formatUsdFloor,
   shortModelId,
 } from "@/lib/format"
+import { formatCacheCell, formatCacheLine } from "@/lib/cache-figures"
 import type { SpendBar } from "@/lib/spend-window"
 import type {
   GlobalCostSummary,
@@ -309,6 +310,11 @@ function StoryRow({ row }: { row: StorySpendRow }) {
   )
 }
 
+/** The cache cell's long form, for hover. */
+function cacheTitle(row: ModelSpendRow): string {
+  return formatCacheLine(row) ?? "No cache use reported"
+}
+
 function ModelRow({ row, peak }: { row: ModelSpendRow; peak: number }) {
   const value = Number.parseFloat(row.costUsd) || 0
 
@@ -325,6 +331,12 @@ function ModelRow({ row, peak }: { row: ModelSpendRow; peak: number }) {
         <span className="shrink-0 font-mono text-xs text-muted-foreground/50 tabular-nums">
           {formatTokenCount(row.promptTokens)}/
           {formatTokenCount(row.completionTokens)}
+        </span>
+        <span
+          title={cacheTitle(row)}
+          className="shrink-0 font-mono text-xs text-muted-foreground/50 tabular-nums"
+        >
+          {formatCacheCell(row)}
         </span>
         <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
           {formatUsd(row.costUsd)}

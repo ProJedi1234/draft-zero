@@ -7,7 +7,18 @@
 // hosts come from the live turn's `openScriptHost`, so bindings match a turn.
 import "server-only"
 
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte } from "drizzle-orm"
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+} from "drizzle-orm"
 
 import { getDb } from "@/lib/db/client"
 import { readLiveLoreEntities } from "@/lib/db/lore"
@@ -212,9 +223,11 @@ export interface PassageTurn {
   effects: OwnedStateOp[]
   effectCount: number
   /**
-   * `exact` when the run's ledger ids are known from its trace. Otherwise the
-   * window opens at the previous generated passage, and every row but the
-   * linked narrator is `unlinked`, since it may belong to an unpublished run.
+   * `exact` when the run's ledger ids are known, from its trace or from agent
+   * rows stamped with the run id. Otherwise, for rows written before run ids
+   * were stamped, the window opens at the previous generated passage, and every
+   * row but the linked narrator is `unlinked`, since it may belong to an
+   * unpublished run.
    */
   attribution: "exact" | "window"
   rounds: LedgerRound[]
@@ -222,9 +235,11 @@ export interface PassageTurn {
 
 /**
  * What one live passage's turn left behind: its effects and the ledger rounds
- * of its run. Agent rows carry no run id. `runLedger` supplies the run's row
- * ids while its trace is in memory; otherwise the rounds come from a window,
- * since runs on a story never overlap and the passage is written last.
+ * of its run. `runLedger` supplies the run's row ids while its trace is in
+ * memory. Otherwise agent rows stamped with the run id, which is an engine
+ * passage's entry id, name the run. Older agent rows carry no run id, so their
+ * rounds come from a window, since runs on a story never overlap and the
+ * passage is written last.
  */
 export async function readPassageTurn(
   storyId: string,
@@ -268,6 +283,24 @@ export async function readPassageTurn(
     costUsd: generationCalls.costUsd,
     createdAt: generationCalls.createdAt,
   }
+  const runRows = async () =>
+    db
+      .select(columns)
+      .from(generationCalls)
+      .where(
+        and(
+          eq(generationCalls.storyId, storyId),
+          or(
+            eq(generationCalls.storyEntryId, entry.id),
+            and(
+              eq(generationCalls.role, "agent"),
+              eq(generationCalls.runId, entry.id)
+            )
+          )
+        )
+      )
+      .orderBy(asc(generationCalls.createdAt))
+  let stamped: Awaited<ReturnType<typeof runRows>> | null = null
   let rows: Awaited<ReturnType<typeof windowRows>>
   if (ledger) {
     rows =
@@ -286,7 +319,14 @@ export async function readPassageTurn(
               )
             )
             .orderBy(asc(generationCalls.createdAt))
-  } else rows = entry.source === "generated" ? await windowRows() : []
+  } else if (entry.source !== "generated") rows = []
+  else {
+    const run = await runRows()
+    // A narrator row alone is a direct turn, or an engine turn from before
+    // agent rows were stamped; the window tells those apart.
+    if (run.some((row) => row.storyEntryId !== entry.id)) stamped = run
+    rows = stamped ?? (await windowRows())
+  }
 
   // Without the run's ledger ids, the run is the agent-kind rows between the
   // previous generated passage and this one, newest kept when there are many.
@@ -310,6 +350,11 @@ export async function readPassageTurn(
         and(
           eq(generationCalls.storyId, storyId),
           inArray(generationCalls.requestKind, [...AGENT_KINDS]),
+          // Rounds stamped for another run belong to that run, not this one.
+          or(
+            isNull(generationCalls.runId),
+            eq(generationCalls.runId, entry.id)
+          ),
           previous
             ? gt(generationCalls.createdAt, previous.createdAt)
             : undefined,
@@ -329,11 +374,15 @@ export async function readPassageTurn(
     source: entry.source,
     effects: ops.slice(0, MAX_EFFECT_OPS),
     effectCount: ops.length,
-    attribution: ledger ? "exact" : "window",
+    attribution: ledger || stamped ? "exact" : "window",
     rounds: rows.map(({ storyEntryId, ...round }) => ({
       role:
         roles.get(round.id) ??
-        (storyEntryId === entry.id ? "narrator" : "unlinked"),
+        (storyEntryId === entry.id
+          ? "narrator"
+          : stamped
+            ? "agent"
+            : "unlinked"),
       ...round,
     })),
   })

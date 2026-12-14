@@ -10,7 +10,9 @@ import { closeDb, getDb, migrateOnce, truncateAll } from "./harness"
 
 const { createStory } = await import("@/lib/services/stories")
 const { persistGeneratedEntry } = await import("@/lib/db/entry-writes")
-const { getStoryCostProfile } = await import("@/lib/db/cost-queries")
+const { getSpendByModel, getStoryCostProfile } =
+  await import("@/lib/db/cost-queries")
+const { getStory } = await import("@/lib/db/queries")
 const { generationCalls, worldPatches } = await import("@/lib/db/schema")
 const { NO_ORIGIN } = await import("@/lib/services/context")
 
@@ -41,8 +43,9 @@ async function call(
   const createdAt = new Date(
     Date.UTC(2026, 9, 28, 12, 0, clock++)
   ).toISOString()
+  const id = extra.id ?? crypto.randomUUID()
   await db.insert(generationCalls).values({
-    id: crypto.randomUUID(),
+    id,
     storyId,
     origStoryId: storyId,
     requestKind,
@@ -53,6 +56,7 @@ async function call(
     settledAt: createdAt,
     ...extra,
   })
+  return id
 }
 
 test("groups spend by purpose, line and model, and by the slot each call served", async () => {
@@ -111,6 +115,7 @@ test("groups spend by purpose, line and model, and by the slot each call served"
       position: a.position!,
       takeUsd: "0.010000000000",
       rerollUsd: "0.020000000000",
+      agentUsd: null,
       rerolls: 1,
       worldUsd: "0.003000000000",
       cardsUsd: "0.002000000000",
@@ -121,6 +126,7 @@ test("groups spend by purpose, line and model, and by the slot each call served"
       position: b.position!,
       takeUsd: "0.005000000000",
       rerollUsd: null,
+      agentUsd: null,
       rerolls: 0,
       worldUsd: "0.004000000000",
       cardsUsd: null,
@@ -175,5 +181,165 @@ test("the migration links a world pass to the patch it stored, and nothing else"
   expect(rows).toEqual([
     { costUsd: "0.003000000000", subject: a.variantGroupId },
     { costUsd: "0.001000000000", subject: null },
+  ])
+})
+
+/** An engine turn's agent round: the turn's kind, its slot, and its run. */
+function agent(runId: string, slot: string) {
+  return { role: "agent" as const, runId, subjectGroupId: slot }
+}
+
+test("engine agent rounds get their own line, turn segment and passage total", async () => {
+  // First take of an engine turn: the passage id is the run id.
+  const first = await call("generate", "0.010")
+  await call("generate", "0.004", agent("run-a", "run-a"))
+  await call("generate", "0.006", agent("run-a", "run-a"))
+  await call("generate", null, { ...agent("run-a", "run-a"), status: "error" })
+  const a = await persistGeneratedEntry(storyId, "Engine take.", {
+    entryId: "run-a",
+    callId: first,
+  })
+  if (!a.ok) throw new Error(a.error)
+  // A retry of that slot: its agent rounds keep the slot and name their own run.
+  const second = await call("retry", "0.012")
+  // Only the agent reports cache use; the chip's cache line must still show it.
+  await call("retry", "0.005", {
+    ...agent("run-b", "run-a"),
+    cachedPromptTokens: 1200,
+    cacheWriteTokens: 300,
+  })
+  const b = await persistGeneratedEntry(storyId, "Engine retry.", {
+    entryId: "run-b",
+    variantGroupId: "run-a",
+    callId: second,
+  })
+  if (!b.ok) throw new Error(b.error)
+  // An attempt that never published: in the totals, on no turn.
+  await call("generate", "0.001", agent("run-lost", "run-lost"))
+
+  const profile = await getStoryCostProfile(storyId)
+  const [story] = profile.perPurpose
+  expect(story.purpose).toBe("story")
+  expect(story.costUsd).toBe("0.038000000000")
+  expect(story.parts).toEqual([
+    { part: "take", costUsd: "0.010000000000", calls: 1, unpricedCalls: 0 },
+    { part: "reroll", costUsd: "0.012000000000", calls: 1, unpricedCalls: 0 },
+    { part: "agent", costUsd: "0.016000000000", calls: 5, unpricedCalls: 1 },
+  ])
+
+  expect(profile.perTurn).toEqual([
+    {
+      entryId: "run-b",
+      position: b.data.entry.position!,
+      takeUsd: "0.010000000000",
+      rerollUsd: "0.012000000000",
+      agentUsd: "0.015000000000",
+      // Agent rounds of a retry are not re-rolls.
+      rerolls: 1,
+      worldUsd: null,
+      cardsUsd: null,
+      unpricedCalls: 1,
+    },
+  ])
+  // The kept take's own narrator and agent rounds, not the slot's.
+  expect(profile.perEntry).toEqual([
+    {
+      entryId: "run-b",
+      position: b.data.entry.position!,
+      costUsd: "0.017000000000",
+    },
+  ])
+
+  const read = await getStory(storyId)
+  const entry = read?.entries.find((e) => e.id === "run-b")
+  expect(entry?.costUsd).toBe("0.012000000000")
+  expect(entry?.agentCost).toEqual({
+    agentUsd: "0.005000000000",
+    totalUsd: "0.017000000000",
+    calls: 1,
+    unpricedCalls: 0,
+    cachedPromptTokens: 1200,
+    cacheWriteTokens: 300,
+  })
+  expect(entry?.cachedPromptTokens).toBeNull()
+})
+
+test("a direct-narration passage carries no agent cost", async () => {
+  const id = await call("generate", "0.010")
+  const a = await persistGeneratedEntry(storyId, "Plain.", { callId: id })
+  if (!a.ok) throw new Error(a.error)
+  const read = await getStory(storyId)
+  expect(read?.entries[0]?.agentCost).toBeNull()
+  const profile = await getStoryCostProfile(storyId)
+  expect(profile.perPurpose[0]?.parts.map((p) => p.part)).toEqual(["take"])
+})
+
+test("cache reads and writes sum per story and model, and silence stays null", async () => {
+  expect(await getStoryCostProfile(storyId)).toMatchObject({
+    cachedPromptTokens: null,
+    cacheWriteTokens: null,
+    cacheReportedPromptTokens: 0,
+  })
+
+  await call("generate", "0.010", {
+    promptTokens: 1000,
+    cachedPromptTokens: 750,
+    cacheWriteTokens: 200,
+  })
+  await call("generate", "0.004", {
+    ...agent("run-a", "run-a"),
+    promptTokens: 600,
+    cachedPromptTokens: 450,
+  })
+  // A provider that never reports cache use does not dilute the rate.
+  await call("generate", "0.002", { promptTokens: 400, modelId: "local" })
+
+  const profile = await getStoryCostProfile(storyId)
+  expect(profile).toMatchObject({
+    promptTokens: 2000,
+    cachedPromptTokens: 1200,
+    cacheWriteTokens: 200,
+    cacheReportedPromptTokens: 1600,
+  })
+  const models = await getSpendByModel()
+  expect(
+    models.map((m) => [
+      m.modelId,
+      m.cachedPromptTokens,
+      m.cacheWriteTokens,
+      m.cacheReportedPromptTokens,
+    ])
+  ).toEqual([
+    ["glm", 1200, 200, 1600],
+    ["local", null, null, 0],
+  ])
+})
+
+test("token sums do not overflow a 32-bit int", async () => {
+  await call("generate", "1", { promptTokens: 2_000_000_000 })
+  await call("generate", "1", { promptTokens: 2_000_000_000 })
+  const profile = await getStoryCostProfile(storyId)
+  expect(profile.promptTokens).toBe(4_000_000_000)
+})
+
+test("the 0039 backfill marks old agent rounds and nothing else", async () => {
+  const db = await getDb()
+  await call("generate", "0.004", { subjectGroupId: "slot" })
+  await call("retry", "0.004", { subjectGroupId: "slot" })
+  await call("world", "0.003", { subjectGroupId: "slot" })
+  await call("generate", "0.010")
+  const backfill = readFileSync("drizzle/0039_engine_call_role.sql", "utf8")
+    .split("--> statement-breakpoint")
+    .at(-1)!
+  await db.execute(sql.raw(backfill))
+  const rows = await db
+    .select({ kind: generationCalls.requestKind, role: generationCalls.role })
+    .from(generationCalls)
+    .orderBy(generationCalls.createdAt)
+  expect(rows).toEqual([
+    { kind: "generate", role: "agent" },
+    { kind: "retry", role: "agent" },
+    { kind: "world", role: null },
+    { kind: "generate", role: null },
   ])
 })

@@ -19,6 +19,7 @@ import type { PgColumn } from "drizzle-orm/pg-core"
 import { getDb } from "@/lib/db/client"
 import { generationCalls } from "@/lib/db/schema"
 import type {
+  GenerationCallRole,
   GenerationCallStatus,
   GenerationRequestKind,
   SettledCallStatus,
@@ -47,6 +48,9 @@ export interface CallStart {
   providerName: string | null
   /** For a call that makes no passage, the slot it was about. */
   subjectGroupId?: string | null
+  role?: GenerationCallRole | null
+  /** The engine run an agent round served. */
+  runId?: string | null
 }
 
 /**
@@ -69,6 +73,8 @@ export async function recordCallStarted(call: CallStart): Promise<void> {
       origStoryId: call.origStoryId,
       storyEntryId: null,
       subjectGroupId: call.subjectGroupId ?? null,
+      role: call.role ?? null,
+      runId: call.runId ?? null,
       storyTitle: call.storyTitle,
       requestKind: call.requestKind,
       modelId: call.modelId,

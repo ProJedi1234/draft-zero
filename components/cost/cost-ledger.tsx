@@ -4,6 +4,7 @@ import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 
 import type { PurposeSpendRow, StoryCostProfile } from "@/lib/types"
+import { formatCacheLine } from "@/lib/cache-figures"
 import { formatTokenCount, formatUsd, formatUsdFloor } from "@/lib/format"
 import { SPEND_PART_LABELS, SPEND_PURPOSE_LABELS } from "@/lib/spend-purpose"
 import { cn } from "@/lib/utils"
@@ -88,6 +89,7 @@ export function CostLedger({
 }) {
   const total = Number.parseFloat(profile.totalUsd)
   const turns = profile.perTurn.length
+  const cacheLine = formatCacheLine(profile)
 
   return (
     <div className="flex flex-col text-sm">
@@ -107,6 +109,11 @@ export function CostLedger({
           {formatTokenCount(profile.promptTokens)} in ·{" "}
           {formatTokenCount(profile.completionTokens)} out
         </p>
+        {cacheLine ? (
+          <p className="mt-1 font-mono text-xs text-muted-foreground/70 tabular-nums">
+            {cacheLine}
+          </p>
+        ) : null}
         {profile.unpricedCalls > 0 ? (
           <p className="mt-1 font-mono text-xs text-muted-foreground/70 tabular-nums">
             {profile.unpricedCalls}{" "}

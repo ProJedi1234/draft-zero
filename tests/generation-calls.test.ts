@@ -210,6 +210,14 @@ describe("recordCallStarted", () => {
     // Claimed later, by the write that persists the passage — never here.
     expect(row.storyEntryId).toBeNull()
     expect(row.subjectGroupId).toBeNull()
+    expect(row.role).toBeNull()
+    expect(row.runId).toBeNull()
+  })
+
+  test("an agent round names its role and the run it served", async () => {
+    await recordCallStarted({ ...START, role: "agent", runId: "run-9" })
+    expect(inserts[0].role).toBe("agent")
+    expect(inserts[0].runId).toBe("run-9")
   })
 
   test("a background call keeps the slot it was about", async () => {
@@ -460,6 +468,7 @@ describe("reconcileCall", () => {
     native_tokens_prompt: 4210,
     native_tokens_completion: 318,
     native_tokens_reasoning: 96,
+    native_tokens_cached: 3800,
     provider_name: "Anthropic",
     is_byok: false,
   }
@@ -477,6 +486,8 @@ describe("reconcileCall", () => {
     expect(call.set.promptTokens).toBe(4210)
     expect(call.set.completionTokens).toBe(318)
     expect(call.set.reasoningTokens).toBe(96)
+    // A stopped call's stream never sent usage, so this is its only cache count.
+    expect(call.set.cachedPromptTokens).toBe(3800)
     // The endpoint that actually served it — unknowable from the stream on an
     // Auto-routed call, which is half the reason this lookup exists.
     expect(call.set.providerName).toBe("Anthropic")
@@ -555,6 +566,7 @@ describe("reconcileCall", () => {
             native_tokens_prompt: null,
             native_tokens_completion: null,
             native_tokens_reasoning: null,
+            native_tokens_cached: 3800,
           },
         },
       },
@@ -570,6 +582,8 @@ describe("reconcileCall", () => {
       "promptTokens",
       "completionTokens",
       "reasoningTokens",
+      // Reads without their prompt count would skew the cache share.
+      "cachedPromptTokens",
     ]) {
       expect(call.set).not.toHaveProperty(key)
     }
